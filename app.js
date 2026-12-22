@@ -1,5 +1,7 @@
 const main = document.querySelector('main');
 const home = main.innerHTML;
+// วาง URL ของ Google Apps Script Web App ที่เผยแพร่แล้วตรงนี้
+const GOOGLE_TIME_URL = ''; 
 const pages = {
   water: { title: 'มิเตอร์น้ำ', subtitle: 'WATER METER', unit: 'm³', tone: 'water-meter' },
   electric: { title: 'มิเตอร์ไฟฟ้า', subtitle: 'ELECTRICITY METER', unit: 'kWh', tone: 'electric-meter' }
@@ -9,18 +11,48 @@ let clockTimer;
 function stopCamera() { if (cameraStream) cameraStream.getTracks().forEach(track => track.stop()); cameraStream = null; }
 function records(key) { try { return JSON.parse(localStorage.getItem('dmeter-records-' + key) || '[]'); } catch { return []; } }
 function escapeHtml(value) { const el = document.createElement('span'); el.textContent = value; return el.innerHTML; }
+function googleTime() {
+  return new Promise((resolve, reject) => {
+    const callback = 'dmeterTime_' + Math.random().toString(36).slice(2);
+    const script = document.createElement('script');
+    const timer = setTimeout(() => finish(null), 10000);
+    function finish(data) { clearTimeout(timer); delete window[callback]; script.remove(); data ? resolve(data) : reject(new Error('Google time unavailable')); }
+    window[callback] = data => finish(data);
+    script.onerror = () => finish(null);
+    script.src = GOOGLE_TIME_URL + (GOOGLE_TIME_URL.includes('?') ? '&' : '?') + 'callback=' + callback;
+    document.head.appendChild(script);
+  });
+}
 async function onlineTime() {
   const output = document.querySelector('#online-time');
   try {
-    const start = performance.now();
-    const response = await fetch('https://worldtimeapi.org/api/timezone/Asia/Bangkok', { cache: 'no-store' });
-    if (!response.ok) throw new Error();
-    const data = await response.json();
-    const timestamp = Date.parse(data.datetime);
-    if (!Number.isFinite(timestamp)) throw new Error();
+    let timestamp;
+    let start;
+    if (GOOGLE_TIME_URL) {
+      try { start = performance.now(); timestamp = Date.parse((await googleTime()).datetime); } catch { /* Try alternative sources. */ }
+    }
+    const sources = [
+      { url: 'https://timeapi.io/api/Time/current/zone?timeZone=Asia%2FBangkok', parse: data => Date.parse(data.dateTime + '+07:00') },
+      { url: 'https://api.allorigins.win/raw?url=' + encodeURIComponent('https://timeapi.io/api/Time/current/zone?timeZone=Asia%2FBangkok'), parse: data => Date.parse(data.dateTime + '+07:00') },
+      { url: 'https://worldtimeapi.org/api/timezone/Asia/Bangkok', parse: data => Date.parse(data.datetime) }
+    ];
+    for (const source of Number.isFinite(timestamp) ? [] : sources) {
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 6000);
+        try {
+          start = performance.now();
+          const response = await fetch(source.url, { cache: 'no-store', signal: controller.signal });
+          if (!response.ok) throw new Error('Time service unavailable');
+          timestamp = source.parse(await response.json());
+          if (Number.isFinite(timestamp)) break;
+        } finally { clearTimeout(timeout); }
+      } catch { /* Try the next online time source. */ }
+    }
+    if (!Number.isFinite(timestamp)) throw new Error('No online time source available');
     function tick() { if (!output.isConnected) return; output.textContent = new Intl.DateTimeFormat('th-TH-u-ca-buddhist', { timeZone: 'Asia/Bangkok', dateStyle: 'long', timeStyle: 'medium' }).format(new Date(timestamp + performance.now() - start)); }
     tick(); clockTimer = setInterval(tick, 1000);
-  } catch { if (output.isConnected) output.textContent = 'ไม่สามารถเชื่อมต่อเวลาออนไลน์ได้'; }
+  } catch { if (output.isConnected) output.textContent = 'ไม่สามารถเชื่อมต่อเวลาออนไลน์ได้ กรุณาตรวจสอบอินเทอร์เน็ต'; }
 }
 function render() {
   stopCamera(); clearInterval(clockTimer);
@@ -46,5 +78,9 @@ function render() {
 }
 window.addEventListener('hashchange', render); render();
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+
+
+
+
 
 
