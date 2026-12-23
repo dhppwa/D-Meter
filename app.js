@@ -318,6 +318,11 @@ function render() {
   });
   document.querySelector('#close-history').onclick = () => historyDialog.close();
   const cameraDialog = document.querySelector('#camera-dialog'), video = document.querySelector('#camera-video'), cameraStatus = document.querySelector('#camera-status');
+  cameraDialog.setAttribute('aria-labelledby', 'qr-scanner-title');
+  cameraDialog.querySelector('h2').id = 'qr-scanner-title';
+  const qrView = document.createElement('div'); qrView.className = 'qr-camera-view';
+  video.before(qrView); qrView.append(video);
+  const qrGuide = document.createElement('div'); qrGuide.className = 'qr-camera-guide'; qrGuide.setAttribute('aria-hidden', 'true'); qrView.append(qrGuide);
   document.querySelector('#scan-qr').addEventListener('click', async () => {
     cameraStatus.textContent = 'กำลังเปิดกล้อง...'; cameraDialog.showModal();
     let stream;
