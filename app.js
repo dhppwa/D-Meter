@@ -2,11 +2,17 @@ const main = document.querySelector('main');
 main.querySelector('.section-heading').insertAdjacentHTML('beforebegin', '<a class="settings-menu-link" href="#locations"><span class="settings-menu-icon" aria-hidden="true">⌖</span><span>ตั้งค่าตำแหน่ง</span><span class="arrow" aria-hidden="true">↗</span></a>');
 const home = main.innerHTML;
 const API_URL = 'https://pwa-dmeter-api.dhp-pwa.workers.dev'; // ใส่ URL ของ Cloudflare Worker
-async function api(type, method = 'GET', data, locationFilter = '', resource = '') {
+async function api(type, method = 'GET', data, locationFilter = '', resource = '', params = {}) {
  if (!API_URL) throw new Error('ยังไม่ได้ตั้งค่า API_URL');
- const url = new URL(API_URL); url.searchParams.set('type', type); if (locationFilter) url.searchParams.set('location', locationFilter); if (resource) url.searchParams.set('resource', resource);
+ const url = new URL(API_URL); url.searchParams.set('type', type); if (locationFilter) url.searchParams.set('location', locationFilter); if (resource) url.searchParams.set('resource', resource); for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
  const response = await fetch(url, { method, headers: data ? { 'Content-Type': 'application/json' } : {}, ...(data ? { body: JSON.stringify(data) } : {}) });
- if (!response.ok) throw new Error('เชื่อมต่อฐานข้อมูลไม่สำเร็จ (' + response.status + ')'); return response.json();
+ if (!response.ok) {
+   const body = await response.json().catch(() => ({}));
+   if (body.error === 'Location not found in Data1') throw new Error('ไม่พบตำแหน่งใน Data1 กรุณาตั้งค่าตำแหน่งก่อนบันทึก');
+   if (response.status === 409) throw new Error('พบรายการเดิมซ้ำหลายรายการในวันนี้ กรุณาตรวจสอบข้อมูลเดิมก่อนบันทึก');
+   if (resource === 'history' && response.status === 405) throw new Error('Worker ที่ใช้งานอยู่ยังไม่รองรับการแก้ไขหรือลบประวัติ กรุณาอัปเดต Worker');
+   throw new Error('เชื่อมต่อฐานข้อมูลไม่สำเร็จ (' + response.status + ')');
+ } return response.json();
 }
 async function shrinkPhoto(dataUrl) {
  if (!dataUrl) return ''; const img = new Image(); img.src = dataUrl; await img.decode();
@@ -210,11 +216,30 @@ function render() {
       status.textContent = 'ได้พิกัด GPS แล้ว';
     }, error => { status.textContent = error.code === 1 ? 'กรุณาอนุญาตการเข้าถึงตำแหน่ง' : 'ไม่สามารถระบุพิกัด GPS ได้ กรุณาลองใหม่'; }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
   });
-  let prior = [], searchVersion = 0;
-  async function loadPrior() { const field = document.querySelector('#location'); const location = field.value.trim(), version = ++searchVersion; prior = []; compare(); if (!location) return; const data = await api(key, 'GET', null, location); if (version !== searchVersion || !field.isConnected || field.value.trim() !== location) return; prior = data.records; compare(); }
+  let prior = [], searchVersion = 0, priorState = 'idle';
+  async function loadPrior() {
+    const field = document.querySelector('#location'); const location = field.value.trim(), version = ++searchVersion; prior = []; priorState = location ? 'loading' : 'idle'; compare(); if (!location) return;
+    try {
+      const data = await api(key, 'GET', null, location);
+      if (version !== searchVersion || !field.isConnected || field.value.trim() !== location) return;
+      prior = data.records; priorState = 'ready'; compare();
+    } catch (error) {
+      if (version === searchVersion && field.isConnected && field.value.trim() === location) { priorState = 'error'; compare(); }
+      throw error;
+    }
+  }
   document.querySelector('#location').addEventListener('change', () => { if (API_URL) loadPrior().catch(() => {}); });
+  locationField.addEventListener('input', () => { ++searchVersion; prior = []; priorState = 'idle'; compare(); });
   if (API_URL) loadPrior().catch(() => {});
-  function compare() { if (reading.value !== '' && prior.length) comparison.textContent = `ผลเทียบจากรอบล่าสุด ${Number((Number(reading.value) - Number(prior[0].reading)).toFixed(3))} หน่วย`; else comparison.textContent = 'ผลเทียบจากรอบล่าสุด XX หน่วย'; }
+  function compare() {
+    if (reading.value === '') { comparison.textContent = 'ผลเทียบจากรอบล่าสุด XX หน่วย'; return; }
+    if (priorState === 'loading') { comparison.textContent = 'กำลังตรวจสอบค่ารอบก่อน...'; return; }
+    if (priorState === 'error') { comparison.textContent = 'โหลดค่ารอบก่อนไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อ'; return; }
+    if (locationField.value.trim() && priorState !== 'ready') { comparison.textContent = 'กรุณายืนยันพิกัดเพื่อตรวจสอบค่ารอบก่อน'; return; }
+    const previous = prior.length && prior[0].local_day && prior[0].local_day === prior[0].server_day ? prior[1] : prior[0];
+    const value = Number(reading.value) - (previous ? Number(previous.reading) : 0);
+    comparison.textContent = `ผลเทียบจากรอบล่าสุด ${Number(value.toFixed(3))} หน่วย`;
+  }
   reading.addEventListener('input', compare);
   document.querySelector('#edit-reading').addEventListener('click', () => { reading.readOnly = false; reading.focus(); });
   let photo = '', photoVersion = 0, readingVersion = 0;
@@ -306,17 +331,106 @@ function render() {
   document.querySelector('#save-button').addEventListener('click', async () => {
     const location = document.querySelector('#location').value.trim(), recorder = document.querySelector('#recorder').value.trim(), button = document.querySelector('#save-button');
     if (reading.value === '' || !Number.isFinite(Number(reading.value)) || Number(reading.value) < 0 || !recorder || !location) { status.textContent = 'กรุณากรอกตำแหน่ง เลขมิเตอร์ และชื่อผู้บันทึกให้ครบ'; return; }
-    button.disabled = true; status.textContent = 'กำลังบันทึก...';
-    try { await api(key, 'POST', { location, recorder, reading: Number(reading.value), photo: await shrinkPhoto(photo) }); status.textContent = 'บันทึกลงฐานข้อมูลเรียบร้อยแล้ว'; reading.readOnly = true; await loadPrior().catch(() => {}); }
-    catch (error) { status.textContent = error.message || 'บันทึกไม่สำเร็จ กรุณาลองใหม่'; } finally { button.disabled = false; }
+    const controls = [...document.querySelectorAll('.meter-workspace input, .meter-workspace button')];
+    controls.forEach(control => { control.disabled = true; }); status.textContent = 'กำลังบันทึก...';
+    try {
+      const capabilities = await api(key, 'GET', null, '', 'capabilities');
+      if (capabilities.daily_upsert !== 1) throw new Error('Worker ยังไม่รองรับการป้องกันบันทึกซ้ำ กรุณาอัปเดต Worker ก่อนบันทึก');
+      const result = await api(key, 'POST', { location, recorder, reading: Number(reading.value), photo: await shrinkPhoto(photo) });
+      ++photoVersion; ++readingVersion; ++labelVersion; ++searchVersion; clearTimeout(labelTimer);
+      photo = ''; cropImage = null; selection = null; photoInput.value = ''; document.querySelector('#photo-preview').removeAttribute('src'); document.querySelector('#photo-preview').hidden = true; document.querySelector('#photo-placeholder').hidden = false;
+      locationField.value = ''; document.querySelector('#recorder').value = ''; reading.value = ''; reading.readOnly = true; prior = []; priorState = 'idle'; clearLabels(); labelStatus.textContent = ''; compare();
+      status.textContent = result.updated ? 'อัปเดตข้อมูลของวันนี้เรียบร้อยแล้ว พร้อมบันทึกรายการใหม่' : 'บันทึกสำเร็จ พร้อมบันทึกรายการใหม่';
+    }
+    catch (error) { status.textContent = error.message || 'บันทึกไม่สำเร็จ กรุณาลองใหม่'; } finally { controls.forEach(control => { control.disabled = false; }); }
   });
   const historyDialog = document.querySelector('#history-dialog');
+  historyDialog.innerHTML = `<div class="meter-page ${page.tone} history-page"><button type="button" class="back-link history-close">← กลับหน้ามิเตอร์</button><div class="meter-heading"><div><div class="overline">${page.subtitle}</div><h1>ประวัติ${page.title}</h1></div></div><div id="history-list" role="status"></div><div class="history-navigation"><button type="button" id="history-older">← ก่อนหน้า</button><span id="history-position"></span><button type="button" id="history-newer">ถัดไป →</button></div></div>`;
+  const historyContent = historyDialog.querySelector('#history-list'), older = historyDialog.querySelector('#history-older'), newer = historyDialog.querySelector('#history-newer'), position = historyDialog.querySelector('#history-position');
+  let historyRecords = [], historyIndex = 0, historyRequest = 0, historyBusy = false;
+  function historyTime(value) {
+    if (!value) return '—';
+    const utc = String(value).includes('T') ? String(value) : String(value).replace(' ', 'T') + 'Z';
+    const date = new Date(utc);
+    return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('th-TH-u-ca-buddhist', { timeZone: 'Asia/Bangkok', dateStyle: 'long', timeStyle: 'medium' }).format(date);
+  }
+  function showHistoryList() {
+    const request = ++historyRequest; historyDialog.querySelector('.history-navigation').hidden = true;
+    const entries = historyRecords.length ? historyRecords.map((item, index) => {
+      return `<article class="meter-shell history-meter-card" data-history-card="${index}"><div class="meter-face meter-workspace"><div class="meter-face-top"><span>D METER</span><span>${page.subtitle}</span></div><div class="history-entry-body"><div class="online-clock"><span>วันที่และเวลาบันทึก</span><strong>${escapeHtml(historyTime(item.recorded_at))}</strong></div><div class="history-display-field"><span>พิกัด GPS</span><strong>${escapeHtml(item.location || '—')}</strong></div><div class="labels-row"><span data-history-colum1>${escapeHtml(item.colum1 || '—')}</span><span data-history-colum2>${escapeHtml(item.colum2 || '—')}</span></div><div class="reading-grid"><div class="photo-column"><div class="photo-preview history-entry-photo"><img alt="รูปมิเตอร์ที่บันทึก" hidden><span>▧<small>กำลังโหลดรูป...</small></span></div></div><div class="reading-column"><span class="field-label">เลขมิเตอร์</span><div class="history-display-field history-reading-value"><strong>${escapeHtml(item.reading)} ${page.unit}</strong></div><p data-history-difference>กำลังโหลดผลเทียบ...</p></div></div><div class="bottom-fields"><div class="history-display-field"><span>ชื่อผู้บันทึก</span><strong>${escapeHtml(item.recorder || '—')}</strong></div></div></div><div class="history-entry-actions"><button type="button" class="delete-button" data-history-delete="${index}">ลบ</button></div></div></article>`;
+    }).join('') : '<p class="history-empty">ยังไม่มีประวัติการบันทึก</p>';
+    historyContent.innerHTML = `<div class="history-records">${entries}</div>`;
+    let nextIndex = 0, detailUnsupported = false;
+    async function loadDetails() {
+      while (nextIndex < historyRecords.length) {
+        const index = nextIndex++, summary = historyRecords[index];
+        try {
+          const data = await api(key, 'GET', null, '', '', { id: summary.id });
+          if (request !== historyRequest || !historyDialog.open || !historyContent.isConnected) return;
+          const card = historyContent.querySelector(`[data-history-card="${index}"]`); if (!card) continue;
+          if (!data.record || Number(data.record.id) !== Number(summary.id)) {
+            detailUnsupported = true; nextIndex = historyRecords.length;
+            historyContent.querySelectorAll('.history-entry-photo small').forEach(label => { label.textContent = 'ต้องอัปเดต Worker'; });
+            historyContent.querySelectorAll('[data-history-difference]').forEach(label => { label.textContent = 'ต้องอัปเดต Worker'; });
+            return;
+          }
+          if (detailUnsupported) return;
+          const item = data.record, placeholder = card.querySelector('.history-entry-photo span');
+          card.querySelector('[data-history-colum1]').textContent = item.colum1 || '—'; card.querySelector('[data-history-colum2]').textContent = item.colum2 || '—';
+          if (typeof item.photo === 'string' && /^data:image\/(jpeg|png|webp);base64,/i.test(item.photo)) { const img = card.querySelector('img'); img.src = item.photo; img.hidden = false; placeholder.hidden = true; }
+          else placeholder.querySelector('small').textContent = 'ไม่มีรูปมิเตอร์';
+          card.querySelector('[data-history-difference]').textContent = Object.hasOwn(data, 'previous_reading') ? `ผลเทียบจากรอบล่าสุด ${Number((Number(item.reading) - Number(data.previous_reading ?? 0)).toFixed(3))} หน่วย` : 'ไม่มีข้อมูลผลเทียบ';
+        } catch {
+          if (request !== historyRequest || !historyDialog.open || !historyContent.isConnected) return;
+          const card = historyContent.querySelector(`[data-history-card="${index}"]`);
+          if (card) { card.querySelector('.history-entry-photo small').textContent = 'โหลดรูปไม่ได้'; card.querySelector('[data-history-difference]').textContent = 'โหลดผลเทียบไม่ได้'; }
+        }
+      }
+    }
+    for (let i = 0; i < Math.min(4, historyRecords.length); i++) loadDetails();
+  }
+  async function showHistoryRecord() {
+    const summary = historyRecords[historyIndex]; if (!summary) return;
+    const request = ++historyRequest;
+    historyDialog.querySelector('.history-navigation').hidden = false;
+    historyContent.textContent = 'กำลังโหลดรายละเอียด...'; older.disabled = true; newer.disabled = true; position.textContent = `${historyIndex + 1} / ${historyRecords.length}`;
+    try {
+      const data = await api(key, 'GET', null, '', '', { id: summary.id });
+      if (request !== historyRequest || !historyContent.isConnected || !historyDialog.open) return;
+      const item = data.record; if (!item || Number(item.id) !== Number(summary.id)) throw new Error('ไม่พบรายละเอียด กรุณาตรวจสอบ Worker');
+      const difference = Object.hasOwn(data, 'previous_reading') ? Number((Number(item.reading) - Number(data.previous_reading ?? 0)).toFixed(3)) : '—';
+      historyContent.innerHTML = `<button type="button" class="history-back" data-history-back>← กลับไปรายการ</button><div class="meter-shell"><div class="meter-face meter-workspace"><div class="meter-face-top"><span>D METER</span><span>${page.subtitle}</span></div><div class="online-clock"><span>วันที่และเวลาบันทึก</span><strong>${escapeHtml(historyTime(item.recorded_at))}</strong></div><label class="field-label" for="history-location">พิกัด GPS</label><input id="history-location" type="text" readonly><div class="labels-row"><span>${escapeHtml(item.colum1 || '—')}</span><span>${escapeHtml(item.colum2 || '—')}</span></div><div class="reading-grid"><div class="photo-column"><div class="photo-preview"><img alt="รูปมิเตอร์ที่บันทึก" hidden><span>▧<small>ไม่มีรูปมิเตอร์</small></span></div></div><div class="reading-column"><label class="field-label" for="history-reading">เลขมิเตอร์</label><div class="reading-edit"><input id="history-reading" type="text" readonly></div><span class="reading-unit">${page.unit}</span><p>ผลเทียบจากรอบล่าสุด ${escapeHtml(difference)} หน่วย</p></div></div><div class="bottom-fields"><label class="field-label" for="history-recorder">ชื่อผู้บันทึก</label><input id="history-recorder" type="text" readonly><p class="history-readonly">ข้อมูลประวัติสำหรับดูเท่านั้น</p></div></div></div>`;
+      historyContent.querySelector('#history-location').value = item.location || '—'; historyContent.querySelector('#history-reading').value = item.reading; historyContent.querySelector('#history-recorder').value = item.recorder || '—';
+      if (typeof item.photo === 'string' && /^data:image\/(jpeg|png|webp);base64,/i.test(item.photo)) { const img = historyContent.querySelector('img'); img.src = item.photo; img.hidden = false; historyContent.querySelector('.photo-preview span').hidden = true; }
+    } catch (error) { if (request === historyRequest && historyContent.isConnected && historyDialog.open) historyContent.textContent = error.message || 'โหลดรายละเอียดไม่สำเร็จ'; }
+    finally { if (request === historyRequest && historyDialog.open) { older.disabled = historyIndex >= historyRecords.length - 1; newer.disabled = historyIndex <= 0; } }
+  }
   document.querySelector('#history-button').addEventListener('click', async () => {
-    const listElement = document.querySelector('#history-list'); listElement.textContent = 'กำลังโหลด...'; historyDialog.showModal();
-    try { const data = await api(key); listElement.innerHTML = data.records.length ? data.records.map(item => '<div class="history-item"><strong>' + escapeHtml(item.reading) + ' ' + page.unit + '</strong><span>' + escapeHtml(item.recorded_at) + ' UTC</span><span>' + escapeHtml(item.location) + ' · ' + escapeHtml(item.recorder) + '</span></div>').join('') : '<p>ยังไม่มีประวัติการบันทึก</p>'; await loadPrior().catch(() => {}); }
-    catch (error) { listElement.textContent = error.message || 'โหลดประวัติไม่สำเร็จ'; }
+    historyDialog.showModal(); historyContent.textContent = 'กำลังโหลดประวัติ...'; historyDialog.querySelector('.history-navigation').hidden = true; position.textContent = ''; older.disabled = true; newer.disabled = true;
+    const request = ++historyRequest;
+    try { const data = await api(key); if (request !== historyRequest || !historyDialog.open) return; historyRecords = data.records; historyIndex = 0; showHistoryList(); }
+    catch (error) { if (request === historyRequest && historyDialog.open) historyContent.textContent = error.message || 'โหลดประวัติไม่สำเร็จ'; }
   });
-  document.querySelector('#close-history').onclick = () => historyDialog.close();
+  historyContent.addEventListener('click', async event => {
+    if (event.target.closest('[data-history-back]')) { showHistoryList(); return; }
+    const del = event.target.closest('[data-history-delete]');
+    if (del) {
+      const index = Number(del.dataset.historyDelete), item = historyRecords[index];
+      if (!item || historyBusy || !confirm(`ยืนยันลบรายการเลขมิเตอร์ ${item.reading} วันที่ ${historyTime(item.recorded_at)} หรือไม่?`)) return;
+      historyBusy = true; del.disabled = true; del.textContent = 'กำลังลบ...';
+      try { await api(key, 'DELETE', null, '', 'history', { id: item.id }); if (!historyDialog.open || !historyContent.isConnected) return; historyRecords.splice(index, 1); showHistoryList(); }
+      catch (error) { if (historyDialog.open && historyContent.isConnected) { del.disabled = false; del.textContent = 'ลบ'; window.alert(error.message || 'ลบรายการไม่สำเร็จ'); } }
+      finally { historyBusy = false; }
+      return;
+    }
+    const item = event.target.closest('[data-history-index]'); if (!item) return;
+    const index = Number(item.dataset.historyIndex); if (!Number.isInteger(index) || !historyRecords[index]) return;
+    historyIndex = index; showHistoryRecord();
+  });
+  older.onclick = () => { if (historyIndex < historyRecords.length - 1) { historyIndex++; showHistoryRecord(); } };
+  newer.onclick = () => { if (historyIndex > 0) { historyIndex--; showHistoryRecord(); } };
+  historyDialog.querySelector('.history-close').onclick = () => historyDialog.close();
+  historyDialog.addEventListener('close', () => { ++historyRequest; });
   const cameraDialog = document.querySelector('#camera-dialog'), video = document.querySelector('#camera-video'), cameraStatus = document.querySelector('#camera-status');
   cameraDialog.setAttribute('aria-labelledby', 'qr-scanner-title');
   cameraDialog.querySelector('h2').id = 'qr-scanner-title';
