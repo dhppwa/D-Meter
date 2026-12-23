@@ -3,11 +3,8 @@ const home = main.innerHTML;
 const API_URL = 'https://pwa-dmeter-api.dhp-pwa.workers.dev'; // ใส่ URL ของ Cloudflare Worker
 async function api(type, method = 'GET', data, locationFilter = '') {
  if (!API_URL) throw new Error('ยังไม่ได้ตั้งค่า API_URL');
- let token = sessionStorage.getItem('dmeter-api-token');
- if (!token) { token = prompt('กรอกรหัสเข้าใช้งาน D Meter'); if (!token) throw new Error('กรุณากรอกรหัสเข้าใช้งาน'); sessionStorage.setItem('dmeter-api-token', token); }
  const url = new URL(API_URL); url.searchParams.set('type', type); if (locationFilter) url.searchParams.set('location', locationFilter);
- const response = await fetch(url, { method, headers: { Authorization: 'Bearer ' + token, ...(data ? { 'Content-Type': 'application/json' } : {}) }, ...(data ? { body: JSON.stringify(data) } : {}) });
- if (response.status === 401) { sessionStorage.removeItem('dmeter-api-token'); throw new Error('รหัสเข้าใช้งานไม่ถูกต้อง'); }
+ const response = await fetch(url, { method, headers: data ? { 'Content-Type': 'application/json' } : {}, ...(data ? { body: JSON.stringify(data) } : {}) });
  if (!response.ok) throw new Error('เชื่อมต่อฐานข้อมูลไม่สำเร็จ (' + response.status + ')'); return response.json();
 }
 async function shrinkPhoto(dataUrl) {
@@ -89,12 +86,23 @@ function render() {
   stopCamera(); clearInterval(clockTimer);
   const key = location.hash.slice(1), page = pages[key];
   if (!page) { main.innerHTML = home; return; }
-  main.innerHTML = `<section class="meter-page ${page.tone}"><a class="back-link" href="#home"><span>←</span> หน้าหลัก</a><div class="meter-heading"><div><div class="overline">${page.subtitle}</div><h1>${page.title}</h1></div></div><div class="meter-shell"><div class="meter-face meter-workspace"><div class="meter-face-top"><span>D METER</span><span>${page.subtitle}</span></div><div class="online-clock"><span>วันที่และเวลาออนไลน์</span><strong id="online-time">กำลังเชื่อมต่อ...</strong></div><label class="field-label" for="location">ตำแหน่ง</label><div class="location-row"><input id="location" type="text" value="XXX"><button type="button" id="scan-qr" aria-label="เปิดกล้องสแกน QR">▦ <span>สแกน QR</span></button></div><div class="labels-row"><span>1</span><span>2</span></div><div class="reading-grid"><div class="photo-column"><div class="photo-preview"><img id="photo-preview" alt="รูปมิเตอร์ที่ถ่าย" hidden><span id="photo-placeholder">▧<small>รูปมิเตอร์</small></span></div><label class="photo-button" for="photo-input">📷 ถ่ายรูป</label><input id="photo-input" type="file" accept="image/*" capture="environment" hidden></div><div class="reading-column"><label class="field-label" for="reading">เลขมิเตอร์</label><div class="reading-edit"><input id="reading" type="number" min="0" step="any" inputmode="decimal" placeholder="0.00" readonly><button type="button" id="edit-reading" aria-label="แก้ไขเลขมิเตอร์">✎</button></div><span class="reading-unit">${page.unit}</span><p id="comparison">ผลเทียบจากรอบล่าสุด XX หน่วย</p></div></div><div class="bottom-fields"><label class="field-label" for="recorder">ชื่อผู้บันทึก</label><input id="recorder" type="text" placeholder="กรอกชื่อผู้บันทึก" autocomplete="name"><div class="meter-actions"><button type="button" id="history-button">ประวัติ</button><button type="button" id="save-button">บันทึก</button></div><p id="save-status" role="status"></p></div></div></div></section><dialog id="camera-dialog"><h2>สแกน QR</h2><p id="camera-status">หันกล้องไปยัง QR code</p><video id="camera-video" autoplay playsinline muted></video><button type="button" id="close-camera">ปิดกล้อง</button></dialog><dialog id="history-dialog"><h2>ประวัติมิเตอร์</h2><div id="history-list"></div><button type="button" id="close-history">ปิด</button></dialog>`;
+  main.innerHTML = `<section class="meter-page ${page.tone}"><a class="back-link" href="#home"><span>←</span> หน้าหลัก</a><div class="meter-heading"><div><div class="overline">${page.subtitle}</div><h1>${page.title}</h1></div></div><div class="meter-shell"><div class="meter-face meter-workspace"><div class="meter-face-top"><span>D METER</span><span>${page.subtitle}</span></div><div class="online-clock"><span>วันที่และเวลาออนไลน์</span><strong id="online-time">กำลังเชื่อมต่อ...</strong></div><label class="field-label" for="location">พิกัด GPS</label><div class="location-row"><input id="location" type="text" placeholder="ละติจูด, ลองจิจูด"><button type="button" id="get-gps">📍 GPS</button><button type="button" id="scan-qr" aria-label="เปิดกล้องสแกน QR">▦ <span>สแกน QR</span></button></div><div class="labels-row"><span>1</span><span>2</span></div><div class="reading-grid"><div class="photo-column"><div class="photo-preview"><img id="photo-preview" alt="รูปมิเตอร์ที่ถ่าย" hidden><span id="photo-placeholder">▧<small>รูปมิเตอร์</small></span></div><label class="photo-button" for="photo-input">📷 ถ่ายรูป</label><input id="photo-input" type="file" accept="image/*" capture="environment" hidden></div><div class="reading-column"><label class="field-label" for="reading">เลขมิเตอร์</label><div class="reading-edit"><input id="reading" type="number" min="0" step="any" inputmode="decimal" placeholder="0.00" readonly><button type="button" id="edit-reading" aria-label="แก้ไขเลขมิเตอร์">✎</button></div><span class="reading-unit">${page.unit}</span><p id="comparison">ผลเทียบจากรอบล่าสุด XX หน่วย</p></div></div><div class="bottom-fields"><label class="field-label" for="recorder">ชื่อผู้บันทึก</label><input id="recorder" type="text" placeholder="กรอกชื่อผู้บันทึก" autocomplete="name"><div class="meter-actions"><button type="button" id="history-button">ประวัติ</button><button type="button" id="save-button">บันทึก</button></div><p id="save-status" role="status"></p></div></div></div></section><dialog id="camera-dialog"><h2>สแกน QR</h2><p id="camera-status">หันกล้องไปยัง QR code</p><video id="camera-video" autoplay playsinline muted></video><button type="button" id="close-camera">ปิดกล้อง</button></dialog><dialog id="history-dialog"><h2>ประวัติมิเตอร์</h2><div id="history-list"></div><button type="button" id="close-history">ปิด</button></dialog>`;
   const reading = document.querySelector('#reading'), comparison = document.querySelector('#comparison'), status = document.querySelector('#save-status');
-  let prior = [];
-  async function loadPrior() { const data = await api(key, 'GET', null, document.querySelector('#location').value.trim()); prior = data.records; compare(); }
-  document.querySelector('#location').addEventListener('change', () => { if (API_URL && sessionStorage.getItem('dmeter-api-token')) loadPrior().catch(() => {}); });
-  if (API_URL && sessionStorage.getItem('dmeter-api-token')) loadPrior().catch(() => {});
+  document.querySelector('#get-gps').addEventListener('click', () => {
+    if (!navigator.geolocation) { status.textContent = 'อุปกรณ์นี้ไม่รองรับ GPS'; return; }
+    status.textContent = 'กำลังค้นหาพิกัด GPS...';
+    navigator.geolocation.getCurrentPosition(position => {
+      const field = document.querySelector('#location');
+      if (!field) return;
+      field.value = position.coords.latitude.toFixed(6) + ', ' + position.coords.longitude.toFixed(6);
+      field.dispatchEvent(new Event('change'));
+      status.textContent = 'ได้พิกัด GPS แล้ว';
+    }, error => { status.textContent = error.code === 1 ? 'กรุณาอนุญาตการเข้าถึงตำแหน่ง' : 'ไม่สามารถระบุพิกัด GPS ได้ กรุณาลองใหม่'; }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  });
+  let prior = [], searchVersion = 0;
+  async function loadPrior() { const field = document.querySelector('#location'); const location = field.value.trim(), version = ++searchVersion; prior = []; compare(); if (!location) return; const data = await api(key, 'GET', null, location); if (version !== searchVersion || !field.isConnected || field.value.trim() !== location) return; prior = data.records; compare(); }
+  document.querySelector('#location').addEventListener('change', () => { if (API_URL) loadPrior().catch(() => {}); });
+  if (API_URL) loadPrior().catch(() => {});
   function compare() { if (reading.value !== '' && prior.length) comparison.textContent = `ผลเทียบจากรอบล่าสุด ${Number((Number(reading.value) - Number(prior[0].reading)).toFixed(3))} หน่วย`; else comparison.textContent = 'ผลเทียบจากรอบล่าสุด XX หน่วย'; }
   reading.addEventListener('input', compare);
   document.querySelector('#edit-reading').addEventListener('click', () => { reading.readOnly = false; reading.focus(); });
@@ -115,12 +123,15 @@ function render() {
   });
   document.querySelector('#close-history').onclick = () => historyDialog.close();
   const cameraDialog = document.querySelector('#camera-dialog'), video = document.querySelector('#camera-video'), cameraStatus = document.querySelector('#camera-status');
-  document.querySelector('#scan-qr').addEventListener('click', async () => { cameraDialog.showModal(); if (!('BarcodeDetector' in window)) { cameraStatus.textContent = 'เบราว์เซอร์นี้ยังไม่รองรับการสแกน QR กรุณากรอกตำแหน่งด้วยตนเอง'; return; } try { cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); if (!cameraDialog.open) { stopCamera(); return; } video.srcObject = cameraStream; await video.play(); const detector = new BarcodeDetector({ formats: ['qr_code'] }); async function scan() { if (!cameraStream || !cameraDialog.open) return; try { const codes = await detector.detect(video); if (codes.length) { document.querySelector('#location').value = codes[0].rawValue; cameraDialog.close(); return; } } catch {} requestAnimationFrame(scan); } scan(); } catch { cameraStatus.textContent = 'ไม่สามารถเปิดกล้องได้ กรุณาตรวจสอบสิทธิ์การเข้าถึงกล้อง'; } });
+  document.querySelector('#scan-qr').addEventListener('click', async () => { cameraDialog.showModal(); if (!('BarcodeDetector' in window)) { cameraStatus.textContent = 'เบราว์เซอร์นี้ยังไม่รองรับการสแกน QR กรุณากรอกตำแหน่งด้วยตนเอง'; return; } try { cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); if (!cameraDialog.open) { stopCamera(); return; } video.srcObject = cameraStream; await video.play(); const detector = new BarcodeDetector({ formats: ['qr_code'] }); async function scan() { if (!cameraStream || !cameraDialog.open) return; try { const codes = await detector.detect(video); if (codes.length) { document.querySelector('#location').value = codes[0].rawValue; document.querySelector('#location').dispatchEvent(new Event('change')); cameraDialog.close(); return; } } catch {} requestAnimationFrame(scan); } scan(); } catch { cameraStatus.textContent = 'ไม่สามารถเปิดกล้องได้ กรุณาตรวจสอบสิทธิ์การเข้าถึงกล้อง'; } });
   document.querySelector('#close-camera').onclick = () => cameraDialog.close(); cameraDialog.addEventListener('close', stopCamera);
   onlineTime();
 }
+localStorage.removeItem('dmeter-api-token');
+sessionStorage.removeItem('dmeter-api-token');
 window.addEventListener('hashchange', render); render();
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+
 
 
 
