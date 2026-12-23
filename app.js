@@ -1,9 +1,10 @@
 const main = document.querySelector('main');
+main.querySelector('.section-heading').insertAdjacentHTML('beforebegin', '<a class="settings-menu-link" href="#locations"><span class="settings-menu-icon" aria-hidden="true">⌖</span><span>ตั้งค่าตำแหน่ง</span><span class="arrow" aria-hidden="true">↗</span></a>');
 const home = main.innerHTML;
 const API_URL = 'https://pwa-dmeter-api.dhp-pwa.workers.dev'; // ใส่ URL ของ Cloudflare Worker
-async function api(type, method = 'GET', data, locationFilter = '') {
+async function api(type, method = 'GET', data, locationFilter = '', resource = '') {
  if (!API_URL) throw new Error('ยังไม่ได้ตั้งค่า API_URL');
- const url = new URL(API_URL); url.searchParams.set('type', type); if (locationFilter) url.searchParams.set('location', locationFilter);
+ const url = new URL(API_URL); url.searchParams.set('type', type); if (locationFilter) url.searchParams.set('location', locationFilter); if (resource) url.searchParams.set('resource', resource);
  const response = await fetch(url, { method, headers: data ? { 'Content-Type': 'application/json' } : {}, ...(data ? { body: JSON.stringify(data) } : {}) });
  if (!response.ok) throw new Error('เชื่อมต่อฐานข้อมูลไม่สำเร็จ (' + response.status + ')'); return response.json();
 }
@@ -12,6 +13,63 @@ async function shrinkPhoto(dataUrl) {
  const scale = Math.min(1, 1200 / Math.max(img.naturalWidth, img.naturalHeight)); const canvas = document.createElement('canvas');
  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height); return canvas.toDataURL('image/jpeg', 0.75);
+}
+async function data1Request(method = 'GET', data, params = {}) {
+  const url = new URL(API_URL); url.searchParams.set('type', 'water'); url.searchParams.set('resource', 'data1');
+  for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
+  const response = await fetch(url, { method, headers: data ? { 'Content-Type': 'application/json' } : {}, ...(data ? { body: JSON.stringify(data) } : {}) });
+  if (!response.ok) throw new Error('เชื่อมต่อฐานข้อมูลไม่สำเร็จ (' + response.status + ')');
+  return response.json();
+}
+function validGps(value) {
+  const match = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*$/.exec(value);
+  return !!match && Math.abs(Number(match[1])) <= 90 && Math.abs(Number(match[2])) <= 180;
+}
+function renderLocations() {
+  main.innerHTML = `<section class="meter-page location-settings"><a class="back-link" href="#home"><span>←</span> หน้าหลัก</a><div class="meter-heading"><div><div class="overline">LOCATION SETTINGS</div><h1>ตั้งค่าตำแหน่ง</h1><p>จัดการข้อมูลตำแหน่งมิเตอร์</p></div></div><div class="settings-panel"><form id="location-form"><h2 id="form-title">เพิ่มตำแหน่ง</h2><label class="field-label" for="settings-location">พิกัด GPS</label><div class="location-row"><input id="settings-location" placeholder="ละติจูด, ลองจิจูด" required maxlength="200"><button type="button" id="settings-gps">📍 GPS</button></div><label class="field-label" for="settings-colum1">โครงการ</label><input id="settings-colum1" maxlength="200" placeholder="กรอกชื่อโครงการ"><label class="field-label" for="settings-colum2">บ้านเลขที่</label><input id="settings-colum2" maxlength="200" placeholder="กรอกบ้านเลขที่"><div class="settings-actions"><button type="submit" id="settings-save">บันทึกตำแหน่ง</button><button type="button" class="secondary" id="settings-cancel" hidden>ยกเลิกแก้ไข</button></div><p id="settings-status" role="status"></p></form></div><div class="settings-list-header"><h2>รายการตำแหน่ง</h2><button type="button" id="settings-refresh" class="secondary">↻ รีเฟรช</button></div><div id="settings-list" aria-live="polite"></div><button type="button" id="settings-more" class="secondary" hidden>โหลดเพิ่มเติม</button></section>`;
+  const form = document.querySelector('#location-form'), locationInput = document.querySelector('#settings-location'), col1 = document.querySelector('#settings-colum1'), col2 = document.querySelector('#settings-colum2'), status = document.querySelector('#settings-status'), list = document.querySelector('#settings-list'), more = document.querySelector('#settings-more'), save = document.querySelector('#settings-save'), cancel = document.querySelector('#settings-cancel');
+  let editId = null, next = null, rows = [], listVersion = 0;
+  function resetForm() { editId = null; form.reset(); document.querySelector('#form-title').textContent = 'เพิ่มตำแหน่ง'; save.textContent = 'บันทึกตำแหน่ง'; cancel.hidden = true; }
+  function draw() {
+    list.innerHTML = rows.length ? rows.map(row => `<article class="location-item"><div><strong>${escapeHtml(row.colum1 || '—')}</strong><span>${escapeHtml(row.colum2 || '—')}</span><small>📍 ${escapeHtml(row.location)}</small></div><div class="location-item-actions"><button type="button" class="secondary" data-edit="${row.id}">แก้ไข</button><button type="button" class="delete-button" data-delete="${row.id}">ลบ</button></div></article>`).join('') : '<p class="empty-list">ยังไม่มีข้อมูลตำแหน่ง</p>';
+    more.hidden = !next;
+  }
+  async function load(append = false) {
+    const version = ++listVersion;
+    if (!append) { list.textContent = 'กำลังโหลดข้อมูล...'; next = null; }
+    try {
+      const data = await data1Request('GET', null, append && next ? { before: next } : {});
+      if (version !== listVersion || !list.isConnected) return;
+      if (data.resource !== 'data1' || !Array.isArray(data.records)) throw new Error('API ยังไม่รองรับ Data1');
+      rows = append ? rows.concat(data.records) : data.records; next = data.next; draw();
+    } catch { if (version === listVersion && list.isConnected) { list.textContent = 'โหลดข้อมูลตำแหน่งไม่สำเร็จ กรุณาลองอีกครั้ง'; more.hidden = true; } }
+  }
+  document.querySelector('#settings-refresh').onclick = () => load();
+  more.onclick = () => load(true);
+  cancel.onclick = () => { resetForm(); status.textContent = ''; };
+  document.querySelector('#settings-gps').onclick = () => {
+    if (!navigator.geolocation) { status.textContent = 'อุปกรณ์นี้ไม่รองรับ GPS'; return; }
+    status.textContent = 'กำลังค้นหาพิกัด GPS...';
+    navigator.geolocation.getCurrentPosition(position => { if (!locationInput.isConnected) return; locationInput.value = position.coords.latitude.toFixed(6) + ', ' + position.coords.longitude.toFixed(6); status.textContent = 'ได้พิกัด GPS แล้ว'; }, () => { if (locationInput.isConnected) status.textContent = 'ไม่สามารถระบุพิกัดได้ กรุณาตรวจสอบสิทธิ์ GPS'; }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  };
+  form.onsubmit = async event => {
+    event.preventDefault(); const location = locationInput.value.trim();
+    if (!validGps(location)) { status.textContent = 'กรุณากรอกพิกัด GPS รูปแบบ ละติจูด, ลองจิจูด'; return; }
+    save.disabled = true; status.textContent = 'กำลังบันทึก...';
+    try { await data1Request(editId ? 'PUT' : 'POST', { location, colum1: col1.value.trim(), colum2: col2.value.trim() }, editId ? { id: editId } : {}); resetForm(); status.textContent = 'บันทึกข้อมูลเรียบร้อยแล้ว'; await load(); }
+    catch { status.textContent = 'บันทึกไม่สำเร็จ กรุณาลองอีกครั้ง'; } finally { save.disabled = false; }
+  };
+  list.onclick = async event => {
+    const edit = event.target.closest('[data-edit]'), del = event.target.closest('[data-delete]');
+    const id = Number((edit || del)?.dataset[edit ? 'edit' : 'delete']);
+    const row = rows.find(item => item.id === id); if (!row) return;
+    if (edit) { editId = id; locationInput.value = row.location; col1.value = row.colum1 || ''; col2.value = row.colum2 || ''; document.querySelector('#form-title').textContent = 'แก้ไขตำแหน่ง'; save.textContent = 'บันทึกการแก้ไข'; cancel.hidden = false; status.textContent = ''; locationInput.focus(); return; }
+    if (!confirm('ยืนยันการลบตำแหน่ง ' + row.location + ' หรือไม่?')) return;
+    del.disabled = true; status.textContent = 'กำลังลบ...';
+    try { await data1Request('DELETE', null, { id }); if (editId === id) resetForm(); status.textContent = 'ลบตำแหน่งเรียบร้อยแล้ว'; await load(); }
+    catch { status.textContent = 'ลบไม่สำเร็จ กรุณาลองอีกครั้ง'; del.disabled = false; }
+  };
+  load();
 }
 // วาง URL ของ Google Apps Script Web App ที่เผยแพร่แล้วตรงนี้
 const GOOGLE_TIME_URL = ''; 
@@ -85,9 +143,40 @@ async function onlineTime() {
 function render() {
   stopCamera(); clearInterval(clockTimer);
   const key = location.hash.slice(1), page = pages[key];
+  if (key === 'locations') { renderLocations(); return; }
   if (!page) { main.innerHTML = home; return; }
   main.innerHTML = `<section class="meter-page ${page.tone}"><a class="back-link" href="#home"><span>←</span> หน้าหลัก</a><div class="meter-heading"><div><div class="overline">${page.subtitle}</div><h1>${page.title}</h1></div></div><div class="meter-shell"><div class="meter-face meter-workspace"><div class="meter-face-top"><span>D METER</span><span>${page.subtitle}</span></div><div class="online-clock"><span>วันที่และเวลาออนไลน์</span><strong id="online-time">กำลังเชื่อมต่อ...</strong></div><label class="field-label" for="location">พิกัด GPS</label><div class="location-row"><input id="location" type="text" placeholder="ละติจูด, ลองจิจูด"><button type="button" id="get-gps">📍 GPS</button><button type="button" id="scan-qr" aria-label="เปิดกล้องสแกน QR">▦ <span>สแกน QR</span></button></div><div class="labels-row"><span>1</span><span>2</span></div><div class="reading-grid"><div class="photo-column"><div class="photo-preview"><img id="photo-preview" alt="รูปมิเตอร์ที่ถ่าย" hidden><span id="photo-placeholder">▧<small>รูปมิเตอร์</small></span></div><label class="photo-button" for="photo-input">📷 ถ่ายรูป</label><input id="photo-input" type="file" accept="image/*" capture="environment" hidden></div><div class="reading-column"><label class="field-label" for="reading">เลขมิเตอร์</label><div class="reading-edit"><input id="reading" type="number" min="0" step="any" inputmode="decimal" placeholder="0.00" readonly><button type="button" id="edit-reading" aria-label="แก้ไขเลขมิเตอร์">✎</button></div><span class="reading-unit">${page.unit}</span><p id="comparison">ผลเทียบจากรอบล่าสุด XX หน่วย</p></div></div><div class="bottom-fields"><label class="field-label" for="recorder">ชื่อผู้บันทึก</label><input id="recorder" type="text" placeholder="กรอกชื่อผู้บันทึก" autocomplete="name"><div class="meter-actions"><button type="button" id="history-button">ประวัติ</button><button type="button" id="save-button">บันทึก</button></div><p id="save-status" role="status"></p></div></div></div></section><dialog id="camera-dialog"><h2>สแกน QR</h2><p id="camera-status">หันกล้องไปยัง QR code</p><video id="camera-video" autoplay playsinline muted></video><button type="button" id="close-camera">ปิดกล้อง</button></dialog><dialog id="history-dialog"><h2>ประวัติมิเตอร์</h2><div id="history-list"></div><button type="button" id="close-history">ปิด</button></dialog>`;
   const reading = document.querySelector('#reading'), comparison = document.querySelector('#comparison'), status = document.querySelector('#save-status');
+  const locationField = document.querySelector('#location');
+  const labels = document.querySelectorAll('.labels-row span');
+  const labelStatus = document.createElement('p');
+  labelStatus.setAttribute('role', 'status');
+  labelStatus.className = 'location-status';
+  document.querySelector('.labels-row').after(labelStatus);
+  let labelVersion = 0, labelTimer;
+  function clearLabels() { labels[0].textContent = '—'; labels[1].textContent = '—'; }
+  async function loadLabels() {
+    const value = locationField.value.trim(), version = ++labelVersion;
+    clearLabels();
+    if (!value) { labelStatus.textContent = ''; return; }
+    const match = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*$/.exec(value);
+    if (!match || Math.abs(Number(match[1])) > 90 || Math.abs(Number(match[2])) > 180) { labelStatus.textContent = 'กรุณากรอกพิกัด GPS รูปแบบ ละติจูด, ลองจิจูด'; return; }
+    labelStatus.textContent = 'กำลังค้นหาข้อมูลตำแหน่ง...';
+    try {
+      const data = await api(key, 'GET', null, value, 'data1');
+      if (version !== labelVersion || !locationField.isConnected || locationField.value.trim() !== value) return;
+      if (!Object.hasOwn(data, 'record')) throw new Error('API ยังไม่รองรับการค้นหา Data1');
+      if (!data.record) { labelStatus.textContent = 'ไม่พบข้อมูลตำแหน่งใน Data1'; return; }
+      labels[0].textContent = data.record.colum1 ?? '—';
+      labels[1].textContent = data.record.colum2 ?? '—';
+      labelStatus.textContent = '';
+    } catch {
+      if (version === labelVersion && locationField.isConnected) labelStatus.textContent = 'ไม่สามารถโหลดข้อมูลตำแหน่งได้ กรุณาลองใหม่';
+    }
+  }
+  clearLabels();
+  locationField.addEventListener('input', () => { ++labelVersion; clearTimeout(labelTimer); clearLabels(); labelStatus.textContent = ''; labelTimer = setTimeout(loadLabels, 500); });
+  locationField.addEventListener('change', () => { clearTimeout(labelTimer); loadLabels(); });
   document.querySelector('#get-gps').addEventListener('click', () => {
     if (!navigator.geolocation) { status.textContent = 'อุปกรณ์นี้ไม่รองรับ GPS'; return; }
     status.textContent = 'กำลังค้นหาพิกัด GPS...';

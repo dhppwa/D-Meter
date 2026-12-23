@@ -1,6 +1,6 @@
 // Public API: bind D1 as DB.
 const origin = 'https://dhppwa.github.io';
-const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Vary': 'Origin' };
+const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Vary': 'Origin' };
 function reply(data, status = 200) { return new Response(JSON.stringify(data), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } }); }
 const GPS_RADIUS_METERS = 30;
 function coordinates(value) {
@@ -23,6 +23,46 @@ export default {
     if (!Object.hasOwn(tables, type)) return reply({ error: 'Invalid meter type' }, 400);
     const table = tables[type];
     try {
+      if (url.searchParams.get('resource') === 'data1' && request.method === 'GET' && !url.searchParams.has('location')) {
+        const before = url.searchParams.get('before');
+        if (before && !/^[1-9]\d*$/.test(before)) return reply({ error: 'Invalid cursor' }, 400);
+        const result = before
+          ? await env.DB.prepare('SELECT id, colum1, colum2, location FROM Data1 WHERE id < ? ORDER BY id DESC LIMIT 51').bind(Number(before)).all()
+          : await env.DB.prepare('SELECT id, colum1, colum2, location FROM Data1 ORDER BY id DESC LIMIT 51').all();
+        const hasMore = result.results.length > 50;
+        const records = result.results.slice(0, 50);
+        return reply({ resource: 'data1', records, next: hasMore ? records[records.length - 1].id : null });
+      }
+      if (url.searchParams.get('resource') === 'data1' && ['POST', 'PUT', 'DELETE'].includes(request.method)) {
+        const id = url.searchParams.get('id');
+        if (request.method !== 'POST' && (!id || !/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id)))) return reply({ error: 'Invalid ID' }, 400);
+        if (request.method === 'DELETE') {
+          const result = await env.DB.prepare('DELETE FROM Data1 WHERE id = ?').bind(Number(id)).run();
+          return result.meta.changes ? reply({ ok: true }) : reply({ error: 'Not found' }, 404);
+        }
+        const data = await request.json();
+        if (typeof data.location !== 'string' || data.location.length > 200 || !coordinates(data.location) || typeof data.colum1 !== 'string' || data.colum1.length > 200 || typeof data.colum2 !== 'string' || data.colum2.length > 200) return reply({ error: 'Invalid data' }, 400);
+        if (request.method === 'POST') {
+          const result = await env.DB.prepare('INSERT INTO Data1 (colum1, colum2, location) VALUES (?, ?, ?)').bind(data.colum1.trim(), data.colum2.trim(), data.location.trim()).run();
+          return reply({ id: result.meta.last_row_id }, 201);
+        }
+        const result = await env.DB.prepare('UPDATE Data1 SET colum1 = ?, colum2 = ?, location = ? WHERE id = ?').bind(data.colum1.trim(), data.colum2.trim(), data.location.trim(), Number(id)).run();
+        return result.meta.changes ? reply({ ok: true }) : reply({ error: 'Not found' }, 404);
+      }
+      if (request.method === 'GET' && url.searchParams.get('resource') === 'data1') {
+        const point = coordinates(url.searchParams.get('location'));
+        if (!point) return reply({ error: 'Invalid GPS coordinates' }, 400);
+        const latRange = GPS_RADIUS_METERS / 110000;
+        const result = await env.DB.prepare("SELECT id, colum1, colum2, location FROM Data1 WHERE instr(location, ',') > 0 AND CAST(trim(substr(location, 1, instr(location, ',') - 1)) AS REAL) BETWEEN ? AND ?").bind(point.latitude - latRange, point.latitude + latRange).all();
+        let nearest = null, nearestDistance = Infinity;
+        for (const row of result.results) {
+          const candidate = coordinates(row.location);
+          if (!candidate) continue;
+          const meters = distance(point, candidate);
+          if (meters <= GPS_RADIUS_METERS && (meters < nearestDistance || (meters === nearestDistance && row.id > nearest.id))) { nearest = row; nearestDistance = meters; }
+        }
+        return reply({ record: nearest });
+      }
       if (request.method === 'GET') {
         const location = url.searchParams.get('location');
         if (location) {
