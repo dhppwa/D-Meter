@@ -1,5 +1,21 @@
 const main = document.querySelector('main');
 const home = main.innerHTML;
+const API_URL = 'https://pwa-dmeter-api.dhp-pwa.workers.dev'; // ใส่ URL ของ Cloudflare Worker
+async function api(type, method = 'GET', data, locationFilter = '') {
+ if (!API_URL) throw new Error('ยังไม่ได้ตั้งค่า API_URL');
+ let token = sessionStorage.getItem('dmeter-api-token');
+ if (!token) { token = prompt('กรอกรหัสเข้าใช้งาน D Meter'); if (!token) throw new Error('กรุณากรอกรหัสเข้าใช้งาน'); sessionStorage.setItem('dmeter-api-token', token); }
+ const url = new URL(API_URL); url.searchParams.set('type', type); if (locationFilter) url.searchParams.set('location', locationFilter);
+ const response = await fetch(url, { method, headers: { Authorization: 'Bearer ' + token, ...(data ? { 'Content-Type': 'application/json' } : {}) }, ...(data ? { body: JSON.stringify(data) } : {}) });
+ if (response.status === 401) { sessionStorage.removeItem('dmeter-api-token'); throw new Error('รหัสเข้าใช้งานไม่ถูกต้อง'); }
+ if (!response.ok) throw new Error('เชื่อมต่อฐานข้อมูลไม่สำเร็จ (' + response.status + ')'); return response.json();
+}
+async function shrinkPhoto(dataUrl) {
+ if (!dataUrl) return ''; const img = new Image(); img.src = dataUrl; await img.decode();
+ const scale = Math.min(1, 1200 / Math.max(img.naturalWidth, img.naturalHeight)); const canvas = document.createElement('canvas');
+ canvas.width = Math.max(1, Math.round(img.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+ canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height); return canvas.toDataURL('image/jpeg', 0.75);
+}
 // วาง URL ของ Google Apps Script Web App ที่เผยแพร่แล้วตรงนี้
 const GOOGLE_TIME_URL = ''; 
 const pages = {
@@ -25,14 +41,28 @@ function googleTime() {
 }
 async function onlineTime() {
   const output = document.querySelector('#online-time');
+  let timeReceived = false;
   try {
     let timestamp;
     let start;
     if (GOOGLE_TIME_URL) {
       try { start = performance.now(); timestamp = Date.parse((await googleTime()).datetime); } catch { /* Try alternative sources. */ }
     }
-    const sources = [
-      { url: 'https://timeapi.io/api/Time/current/zone?timeZone=Asia%2FBangkok', parse: data => Date.parse(data.dateTime + '+07:00') },
+    // Read the hosting server's Date header over the same origin, avoiding CORS.
+    if (!Number.isFinite(timestamp) && /^https?:$/.test(location.protocol)) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 6000);
+      try {
+        start = performance.now();
+        const url = new URL('index.html', location.href);
+        url.searchParams.set('timecheck', String(Math.random()));
+        const response = await fetch(url, { cache: 'no-store', signal: controller.signal });
+        const dateHeader = response.headers.get('Date');
+        if (response.ok && dateHeader) timestamp = Date.parse(dateHeader);
+      } catch { /* Try the public time services. */ }
+      finally { clearTimeout(timeout); }
+    }
+    const sources = [      { url: 'https://timeapi.io/api/Time/current/zone?timeZone=Asia%2FBangkok', parse: data => Date.parse(data.dateTime + '+07:00') },
       { url: 'https://api.allorigins.win/raw?url=' + encodeURIComponent('https://timeapi.io/api/Time/current/zone?timeZone=Asia%2FBangkok'), parse: data => Date.parse(data.dateTime + '+07:00') },
       { url: 'https://worldtimeapi.org/api/timezone/Asia/Bangkok', parse: data => Date.parse(data.datetime) }
     ];
@@ -50,9 +80,10 @@ async function onlineTime() {
       } catch { /* Try the next online time source. */ }
     }
     if (!Number.isFinite(timestamp)) throw new Error('No online time source available');
+    timeReceived = true;
     function tick() { if (!output.isConnected) return; output.textContent = new Intl.DateTimeFormat('th-TH-u-ca-buddhist', { timeZone: 'Asia/Bangkok', dateStyle: 'long', timeStyle: 'medium' }).format(new Date(timestamp + performance.now() - start)); }
     tick(); clockTimer = setInterval(tick, 1000);
-  } catch { if (output.isConnected) output.textContent = 'ไม่สามารถเชื่อมต่อเวลาออนไลน์ได้ กรุณาตรวจสอบอินเทอร์เน็ต'; }
+  } catch { if (output.isConnected) output.textContent = timeReceived ? 'ได้รับเวลาแล้ว แต่แสดงผลไม่ได้' : (location.protocol === 'file:' ? 'กรุณาเปิดผ่านลิงก์ HTTPS เพื่อเชื่อมต่อเวลา' : 'ไม่สามารถรับเวลาจากเซิร์ฟเวอร์ได้ กรุณาลองใหม่'); }
 }
 function render() {
   stopCamera(); clearInterval(clockTimer);
@@ -60,16 +91,28 @@ function render() {
   if (!page) { main.innerHTML = home; return; }
   main.innerHTML = `<section class="meter-page ${page.tone}"><a class="back-link" href="#home"><span>←</span> หน้าหลัก</a><div class="meter-heading"><div><div class="overline">${page.subtitle}</div><h1>${page.title}</h1></div></div><div class="meter-shell"><div class="meter-face meter-workspace"><div class="meter-face-top"><span>D METER</span><span>${page.subtitle}</span></div><div class="online-clock"><span>วันที่และเวลาออนไลน์</span><strong id="online-time">กำลังเชื่อมต่อ...</strong></div><label class="field-label" for="location">ตำแหน่ง</label><div class="location-row"><input id="location" type="text" value="XXX"><button type="button" id="scan-qr" aria-label="เปิดกล้องสแกน QR">▦ <span>สแกน QR</span></button></div><div class="labels-row"><span>1</span><span>2</span></div><div class="reading-grid"><div class="photo-column"><div class="photo-preview"><img id="photo-preview" alt="รูปมิเตอร์ที่ถ่าย" hidden><span id="photo-placeholder">▧<small>รูปมิเตอร์</small></span></div><label class="photo-button" for="photo-input">📷 ถ่ายรูป</label><input id="photo-input" type="file" accept="image/*" capture="environment" hidden></div><div class="reading-column"><label class="field-label" for="reading">เลขมิเตอร์</label><div class="reading-edit"><input id="reading" type="number" min="0" step="any" inputmode="decimal" placeholder="0.00" readonly><button type="button" id="edit-reading" aria-label="แก้ไขเลขมิเตอร์">✎</button></div><span class="reading-unit">${page.unit}</span><p id="comparison">ผลเทียบจากรอบล่าสุด XX หน่วย</p></div></div><div class="bottom-fields"><label class="field-label" for="recorder">ชื่อผู้บันทึก</label><input id="recorder" type="text" placeholder="กรอกชื่อผู้บันทึก" autocomplete="name"><div class="meter-actions"><button type="button" id="history-button">ประวัติ</button><button type="button" id="save-button">บันทึก</button></div><p id="save-status" role="status"></p></div></div></div></section><dialog id="camera-dialog"><h2>สแกน QR</h2><p id="camera-status">หันกล้องไปยัง QR code</p><video id="camera-video" autoplay playsinline muted></video><button type="button" id="close-camera">ปิดกล้อง</button></dialog><dialog id="history-dialog"><h2>ประวัติมิเตอร์</h2><div id="history-list"></div><button type="button" id="close-history">ปิด</button></dialog>`;
   const reading = document.querySelector('#reading'), comparison = document.querySelector('#comparison'), status = document.querySelector('#save-status');
-  const prior = records(key);
-  if (prior.length) reading.value = prior[0].reading;
+  let prior = [];
+  async function loadPrior() { const data = await api(key, 'GET', null, document.querySelector('#location').value.trim()); prior = data.records; compare(); }
+  document.querySelector('#location').addEventListener('change', () => { if (API_URL && sessionStorage.getItem('dmeter-api-token')) loadPrior().catch(() => {}); });
+  if (API_URL && sessionStorage.getItem('dmeter-api-token')) loadPrior().catch(() => {});
   function compare() { if (reading.value !== '' && prior.length) comparison.textContent = `ผลเทียบจากรอบล่าสุด ${Number((Number(reading.value) - Number(prior[0].reading)).toFixed(3))} หน่วย`; else comparison.textContent = 'ผลเทียบจากรอบล่าสุด XX หน่วย'; }
   reading.addEventListener('input', compare);
   document.querySelector('#edit-reading').addEventListener('click', () => { reading.readOnly = false; reading.focus(); });
   let photo = '';
-  document.querySelector('#photo-input').addEventListener('change', event => { const file = event.target.files[0]; if (!file) return; const reader = new FileReader(); reader.onload = async () => { photo = reader.result; const img = document.querySelector('#photo-preview'); img.src = photo; img.hidden = false; document.querySelector('#photo-placeholder').hidden = true; status.textContent = 'กำลังอ่านเลขมิเตอร์จากภาพ...'; try { if (!window.Tesseract) await new Promise((resolve, reject) => { const script = document.createElement('script'); script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'; script.onload = resolve; script.onerror = reject; document.head.appendChild(script); }); const result = await Tesseract.recognize(photo, 'eng'); const matches = result.data.text.match(/\d[\d\s.,]*/g) || []; const candidates = matches.map(value => value.replace(/\s/g, '').replace(/,/g, '.').replace(/\.+$/, '')).filter(value => /^\d+(\.\d+)?$/.test(value)); candidates.sort((a, b) => b.replace(/\D/g, '').length - a.replace(/\D/g, '').length); if (!candidates.length) throw new Error('no digits'); reading.value = candidates[0]; reading.readOnly = false; compare(); status.textContent = 'อ่านเลขจากรูปแล้ว กรุณาตรวจสอบก่อนบันทึก'; } catch { status.textContent = 'อ่านเลขจากรูปไม่สำเร็จ กรุณากรอกเลขมิเตอร์ด้วยตนเอง'; reading.readOnly = false; } }; reader.readAsDataURL(file); });
-  document.querySelector('#save-button').addEventListener('click', () => { const location = document.querySelector('#location').value.trim(), recorder = document.querySelector('#recorder').value.trim(); if (reading.value === '' || !Number.isFinite(Number(reading.value)) || Number(reading.value) < 0 || !recorder || !location) { status.textContent = 'กรุณากรอกตำแหน่ง เลขมิเตอร์ และชื่อผู้บันทึกให้ครบ'; return; } const entry = { location, recorder, reading: reading.value, time: document.querySelector('#online-time').textContent, photo }; try { const list = records(key); list.unshift(entry); localStorage.setItem('dmeter-records-' + key, JSON.stringify(list)); prior.unshift(entry); status.textContent = 'บันทึกเรียบร้อยแล้ว'; reading.readOnly = true; } catch { status.textContent = 'พื้นที่จัดเก็บไม่เพียงพอ กรุณาลองใช้รูปขนาดเล็กลง'; } });
+  document.querySelector('#photo-input').addEventListener('change', event => { const file = event.target.files[0]; if (!file) return; const reader = new FileReader(); reader.onload = async () => { photo = reader.result; const img = document.querySelector('#photo-preview'); img.src = photo; img.hidden = false; document.querySelector('#photo-placeholder').hidden = true; status.textContent = 'กำลังอ่านเลขมิเตอร์จากภาพ...'; try { if (!window.Tesseract) await new Promise((resolve, reject) => { const script = document.createElement('script'); script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'; script.onload = resolve; script.onerror = reject; document.head.appendChild(script); }); const result = await Tesseract.recognize(photo, 'eng'); const matches = result.data.text.match(/\d+(?:[.,]\d+)?/g) || []; const candidates = [...new Set(matches.map(value => value.replace(',', '.')))]; if (candidates.length !== 1) { reading.readOnly = false; status.textContent = candidates.length ? 'พบตัวเลขหลายชุด กรุณาตรวจสอบรูปและกรอกเลขมิเตอร์เอง' : 'ไม่พบตัวเลข กรุณากรอกเลขมิเตอร์เอง'; return; } reading.value = candidates[0]; reading.readOnly = false; compare(); status.textContent = 'อ่านเลขจากรูปแล้ว กรุณาตรวจสอบก่อนบันทึก'; } catch { status.textContent = 'อ่านเลขจากรูปไม่สำเร็จ กรุณากรอกเลขมิเตอร์ด้วยตนเอง'; reading.readOnly = false; } }; reader.readAsDataURL(file); });
+  document.querySelector('#save-button').addEventListener('click', async () => {
+    const location = document.querySelector('#location').value.trim(), recorder = document.querySelector('#recorder').value.trim(), button = document.querySelector('#save-button');
+    if (reading.value === '' || !Number.isFinite(Number(reading.value)) || Number(reading.value) < 0 || !recorder || !location) { status.textContent = 'กรุณากรอกตำแหน่ง เลขมิเตอร์ และชื่อผู้บันทึกให้ครบ'; return; }
+    button.disabled = true; status.textContent = 'กำลังบันทึก...';
+    try { await api(key, 'POST', { location, recorder, reading: Number(reading.value), photo: await shrinkPhoto(photo) }); status.textContent = 'บันทึกลงฐานข้อมูลเรียบร้อยแล้ว'; reading.readOnly = true; await loadPrior().catch(() => {}); }
+    catch (error) { status.textContent = error.message || 'บันทึกไม่สำเร็จ กรุณาลองใหม่'; } finally { button.disabled = false; }
+  });
   const historyDialog = document.querySelector('#history-dialog');
-  document.querySelector('#history-button').addEventListener('click', () => { const list = records(key); document.querySelector('#history-list').innerHTML = list.length ? list.map(item => `<div class="history-item"><strong>${escapeHtml(item.reading)} ${page.unit}</strong><span>${escapeHtml(item.time)}</span><span>${escapeHtml(item.location)} · ${escapeHtml(item.recorder)}</span></div>`).join('') : '<p>ยังไม่มีประวัติการบันทึก</p>'; historyDialog.showModal(); });
+  document.querySelector('#history-button').addEventListener('click', async () => {
+    const listElement = document.querySelector('#history-list'); listElement.textContent = 'กำลังโหลด...'; historyDialog.showModal();
+    try { const data = await api(key); listElement.innerHTML = data.records.length ? data.records.map(item => '<div class="history-item"><strong>' + escapeHtml(item.reading) + ' ' + page.unit + '</strong><span>' + escapeHtml(item.recorded_at) + ' UTC</span><span>' + escapeHtml(item.location) + ' · ' + escapeHtml(item.recorder) + '</span></div>').join('') : '<p>ยังไม่มีประวัติการบันทึก</p>'; await loadPrior().catch(() => {}); }
+    catch (error) { listElement.textContent = error.message || 'โหลดประวัติไม่สำเร็จ'; }
+  });
   document.querySelector('#close-history').onclick = () => historyDialog.close();
   const cameraDialog = document.querySelector('#camera-dialog'), video = document.querySelector('#camera-video'), cameraStatus = document.querySelector('#camera-status');
   document.querySelector('#scan-qr').addEventListener('click', async () => { cameraDialog.showModal(); if (!('BarcodeDetector' in window)) { cameraStatus.textContent = 'เบราว์เซอร์นี้ยังไม่รองรับการสแกน QR กรุณากรอกตำแหน่งด้วยตนเอง'; return; } try { cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); if (!cameraDialog.open) { stopCamera(); return; } video.srcObject = cameraStream; await video.play(); const detector = new BarcodeDetector({ formats: ['qr_code'] }); async function scan() { if (!cameraStream || !cameraDialog.open) return; try { const codes = await detector.detect(video); if (codes.length) { document.querySelector('#location').value = codes[0].rawValue; cameraDialog.close(); return; } } catch {} requestAnimationFrame(scan); } scan(); } catch { cameraStatus.textContent = 'ไม่สามารถเปิดกล้องได้ กรุณาตรวจสอบสิทธิ์การเข้าถึงกล้อง'; } });
@@ -78,6 +121,10 @@ function render() {
 }
 window.addEventListener('hashchange', render); render();
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+
+
+
+
 
 
 
