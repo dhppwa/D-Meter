@@ -1,7 +1,5 @@
 // Public API: bind D1 as DB.
-const origin = 'https://dhppwa.github.io';
-const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Vary': 'Origin' };
-function reply(data, status = 200) { return new Response(JSON.stringify(data), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } }); }
+const siteOrigin = 'https://dhppwa.github.io';
 const GPS_RADIUS_METERS = 30;
 function coordinates(value) {
   const match = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*$/.exec(value || '');
@@ -16,6 +14,10 @@ function distance(a, b) {
 }
 export default {
   async fetch(request, env) {
+    // file:// pages send Origin: null; retain the GitHub origin for all other requests.
+    const origin = request.headers.get('Origin') === 'null' ? 'null' : siteOrigin;
+    const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Vary': 'Origin' };
+    function reply(data, status = 200) { return new Response(JSON.stringify(data), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } }); }
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     const url = new URL(request.url);
     const tables = { water: 'water_meter', electric: 'electric_meter' };
