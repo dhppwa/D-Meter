@@ -195,8 +195,92 @@ function render() {
   function compare() { if (reading.value !== '' && prior.length) comparison.textContent = `ผลเทียบจากรอบล่าสุด ${Number((Number(reading.value) - Number(prior[0].reading)).toFixed(3))} หน่วย`; else comparison.textContent = 'ผลเทียบจากรอบล่าสุด XX หน่วย'; }
   reading.addEventListener('input', compare);
   document.querySelector('#edit-reading').addEventListener('click', () => { reading.readOnly = false; reading.focus(); });
-  let photo = '';
-  document.querySelector('#photo-input').addEventListener('change', event => { const file = event.target.files[0]; if (!file) return; const reader = new FileReader(); reader.onload = async () => { photo = reader.result; const img = document.querySelector('#photo-preview'); img.src = photo; img.hidden = false; document.querySelector('#photo-placeholder').hidden = true; status.textContent = 'กำลังอ่านเลขมิเตอร์จากภาพ...'; try { if (!window.Tesseract) await new Promise((resolve, reject) => { const script = document.createElement('script'); script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'; script.onload = resolve; script.onerror = reject; document.head.appendChild(script); }); const result = await Tesseract.recognize(photo, 'eng'); const matches = result.data.text.match(/\d+(?:[.,]\d+)?/g) || []; const candidates = [...new Set(matches.map(value => value.replace(',', '.')))]; if (candidates.length !== 1) { reading.readOnly = false; status.textContent = candidates.length ? 'พบตัวเลขหลายชุด กรุณาตรวจสอบรูปและกรอกเลขมิเตอร์เอง' : 'ไม่พบตัวเลข กรุณากรอกเลขมิเตอร์เอง'; return; } reading.value = candidates[0]; reading.readOnly = false; compare(); status.textContent = 'อ่านเลขจากรูปแล้ว กรุณาตรวจสอบก่อนบันทึก'; } catch { status.textContent = 'อ่านเลขจากรูปไม่สำเร็จ กรุณากรอกเลขมิเตอร์ด้วยตนเอง'; reading.readOnly = false; } }; reader.readAsDataURL(file); });
+  let photo = '', photoVersion = 0, readingVersion = 0;
+  reading.addEventListener('input', () => { readingVersion++; });
+  main.insertAdjacentHTML('beforeend', `<dialog id="meter-camera-dialog"><h2>ถ่ายรูปมิเตอร์</h2><p>จัดตัวเลขมิเตอร์ให้อยู่ในกรอบ แล้วกดถ่ายรูป</p><div class="meter-camera-view"><video id="meter-camera-video" autoplay playsinline muted></video><div class="meter-camera-guide" aria-hidden="true"></div></div><p id="meter-camera-status" role="status"></p><div class="crop-actions"><button type="button" id="meter-camera-close" class="secondary">ยกเลิก</button><button type="button" id="meter-camera-capture" disabled>📷 ถ่ายรูป</button></div><button type="button" id="meter-camera-fallback" class="secondary">ใช้กล้องของเครื่อง</button></dialog><dialog id="crop-dialog"><h2>เลือกตัวเลขมิเตอร์</h2><p>ลากกรอบครอบเฉพาะตัวเลขที่ต้องการอ่าน</p><canvas id="crop-canvas" aria-label="ภาพมิเตอร์สำหรับเลือกบริเวณตัวเลข"></canvas><p id="crop-status" role="status"></p><div class="crop-actions"><button type="button" id="crop-close" class="secondary">กรอกเอง</button><button type="button" id="crop-read" disabled>อ่านตัวเลข</button></div></dialog>`);
+  const photoInput = document.querySelector('#photo-input'), oldPhotoButton = document.querySelector('.photo-button');
+  const photoButton = document.createElement('button'); photoButton.type = 'button'; photoButton.className = 'photo-button'; photoButton.textContent = '📷 ถ่ายรูป'; oldPhotoButton.replaceWith(photoButton);
+  const meterCameraDialog = document.querySelector('#meter-camera-dialog'), meterVideo = document.querySelector('#meter-camera-video'), meterCameraStatus = document.querySelector('#meter-camera-status'), captureButton = document.querySelector('#meter-camera-capture');
+  let cameraRequest = 0;
+  photoButton.onclick = async () => {
+    const request = ++cameraRequest; meterCameraStatus.textContent = 'กำลังเปิดกล้อง...'; captureButton.disabled = true; meterCameraDialog.showModal();
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera unavailable');
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      if (request !== cameraRequest || !meterCameraDialog.isConnected || !meterCameraDialog.open) { stream.getTracks().forEach(track => track.stop()); return; }
+      cameraStream = stream; meterVideo.srcObject = stream; await meterVideo.play();
+      if (request !== cameraRequest || !meterCameraDialog.open) return;
+      meterCameraStatus.textContent = ''; captureButton.disabled = false;
+    } catch { if (request === cameraRequest && meterCameraDialog.open) { stopCamera(); meterVideo.srcObject = null; meterCameraStatus.textContent = 'เปิดกล้องไม่ได้ กรุณาตรวจสอบสิทธิ์กล้อง หรือเลือกใช้กล้องของเครื่อง'; } }
+  };
+  meterCameraDialog.addEventListener('close', () => { ++cameraRequest; stopCamera(); meterVideo.srcObject = null; });
+  document.querySelector('#meter-camera-close').onclick = () => meterCameraDialog.close();
+  document.querySelector('#meter-camera-fallback').onclick = () => { meterCameraDialog.close(); photoInput.click(); };
+  captureButton.onclick = () => {
+    if (!meterVideo.videoWidth || !meterVideo.videoHeight) { meterCameraStatus.textContent = 'กล้องยังไม่พร้อม กรุณาลองอีกครั้ง'; return; }
+    try {
+      const canvas = document.createElement('canvas'); canvas.width = meterVideo.videoWidth; canvas.height = meterVideo.videoHeight;
+      canvas.getContext('2d').drawImage(meterVideo, 0, 0); const captured = canvas.toDataURL('image/jpeg', 0.92);
+      meterCameraDialog.close(); processPhoto(captured);
+    } catch { meterCameraStatus.textContent = 'ถ่ายรูปไม่สำเร็จ กรุณาลองอีกครั้ง'; }
+  };
+  const cropDialog = document.querySelector('#crop-dialog'), cropCanvas = document.querySelector('#crop-canvas'), cropStatus = document.querySelector('#crop-status'), cropRead = document.querySelector('#crop-read');
+  const cropContext = cropCanvas.getContext('2d');
+  let cropImage, selection = null, dragStart = null, ocrBusy = false;
+  function drawCrop() {
+    cropContext.drawImage(cropImage, 0, 0, cropCanvas.width, cropCanvas.height);
+    if (selection) { cropContext.strokeStyle = '#00c9a2'; cropContext.lineWidth = Math.max(2, cropCanvas.width / 200); cropContext.strokeRect(selection.x, selection.y, selection.width, selection.height); }
+  }
+  function canvasPoint(event) { const rect = cropCanvas.getBoundingClientRect(); return { x: Math.max(0, Math.min(cropCanvas.width, (event.clientX - rect.left) * cropCanvas.width / rect.width)), y: Math.max(0, Math.min(cropCanvas.height, (event.clientY - rect.top) * cropCanvas.height / rect.height)) }; }
+  cropCanvas.addEventListener('pointerdown', event => { if (ocrBusy) return; event.preventDefault(); dragStart = canvasPoint(event); selection = null; cropRead.disabled = true; cropCanvas.setPointerCapture(event.pointerId); drawCrop(); });
+  cropCanvas.addEventListener('pointermove', event => { if (!dragStart) return; const p = canvasPoint(event); selection = { x: Math.min(p.x, dragStart.x), y: Math.min(p.y, dragStart.y), width: Math.abs(p.x - dragStart.x), height: Math.abs(p.y - dragStart.y) }; drawCrop(); });
+  function finishSelection() { if (!dragStart) return; dragStart = null; cropRead.disabled = !selection || selection.width < 8 || selection.height < 8; cropStatus.textContent = cropRead.disabled ? 'กรุณาลากกรอบให้ครอบตัวเลข' : ''; }
+  cropCanvas.addEventListener('pointerup', finishSelection);
+  cropCanvas.addEventListener('pointercancel', () => { dragStart = null; selection = null; cropRead.disabled = true; drawCrop(); });
+  document.querySelector('#crop-close').onclick = () => { cropDialog.close(); reading.readOnly = false; status.textContent = 'กรุณากรอกเลขมิเตอร์ด้วยตนเอง'; };
+  function processPhoto(dataUrl, version = ++photoVersion) {
+      const image = new Image();
+      image.onerror = () => { if (version === photoVersion && reading.isConnected) status.textContent = 'ไม่รองรับรูปนี้ กรุณาลองถ่ายใหม่'; };
+      image.onload = () => {
+        if (version !== photoVersion || !reading.isConnected) return;
+        photo = dataUrl; cropImage = image;
+        const preview = document.querySelector('#photo-preview'); preview.src = photo; preview.hidden = false; document.querySelector('#photo-placeholder').hidden = true;
+        const scale = Math.min(1, 1200 / Math.max(image.naturalWidth, image.naturalHeight)); cropCanvas.width = Math.max(1, Math.round(image.naturalWidth * scale)); cropCanvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        selection = null; cropRead.disabled = true; cropStatus.textContent = ''; drawCrop();
+        status.textContent = ''; if (!cropDialog.open) cropDialog.showModal();
+      };
+      image.src = dataUrl;
+  }
+  photoInput.addEventListener('change', event => {
+    const file = event.target.files[0]; if (!file) return;
+    const version = ++photoVersion, reader = new FileReader();
+    reader.onerror = () => { if (version === photoVersion && reading.isConnected) status.textContent = 'เปิดรูปไม่สำเร็จ กรุณาลองถ่ายใหม่'; };
+    reader.onload = () => { if (version === photoVersion && reading.isConnected) processPhoto(reader.result, version); };
+    reader.readAsDataURL(file); event.target.value = '';
+  });
+  cropRead.onclick = async () => {
+    if (!selection || !cropImage || ocrBusy) return;
+    const version = photoVersion, inputVersion = readingVersion, area = { ...selection };
+    ocrBusy = true; cropRead.disabled = true; cropStatus.textContent = 'กำลังอ่านตัวเลข อาจใช้เวลาสักครู่...';
+    let worker;
+    try {
+      if (!window.Tesseract) await new Promise((resolve, reject) => { const script = document.createElement('script'); script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'; script.onload = resolve; script.onerror = () => reject(new Error('network')); document.head.appendChild(script); });
+      const canvas = document.createElement('canvas'), factor = Math.min(4, Math.max(1, 1800 / area.width));
+      canvas.width = Math.max(1, Math.round(area.width * factor)); canvas.height = Math.max(1, Math.round(area.height * factor));
+      const ctx = canvas.getContext('2d'); ctx.filter = 'grayscale(1) contrast(1.4)';
+      ctx.drawImage(cropImage, area.x * cropImage.naturalWidth / cropCanvas.width, area.y * cropImage.naturalHeight / cropCanvas.height, area.width * cropImage.naturalWidth / cropCanvas.width, area.height * cropImage.naturalHeight / cropCanvas.height, 0, 0, canvas.width, canvas.height);
+      worker = await Tesseract.createWorker('eng');
+      await worker.setParameters({ tessedit_char_whitelist: '0123456789.,', tessedit_pageseg_mode: '7' });
+      const result = await worker.recognize(canvas);
+      if (version !== photoVersion || !reading.isConnected || !cropDialog.open) return;
+      const matches = result.data.text.match(/\d+(?:[.,]\d+)?/g) || [];
+      if (matches.length !== 1) { cropStatus.textContent = matches.length ? 'พบตัวเลขหลายชุด กรุณาลากกรอบเฉพาะเลขมิเตอร์แล้วลองใหม่' : 'ไม่พบตัวเลข กรุณาลากกรอบใหม่หรือกรอกเอง'; return; }
+      if (readingVersion !== inputVersion) { cropStatus.textContent = 'มีการแก้ไขเลขมิเตอร์ระหว่างอ่าน กรุณาตรวจสอบค่าที่กรอก'; return; }
+      reading.value = matches[0].replace(',', '.'); reading.readOnly = false; readingVersion++; compare();
+      cropDialog.close(); status.textContent = 'อ่านเลขจากรูปแล้ว กรุณาตรวจสอบกับมิเตอร์ก่อนบันทึก';
+    } catch { if (version === photoVersion && cropDialog.open) cropStatus.textContent = 'อ่านรูปไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่ หรือกรอกเอง'; }
+    finally { if (worker) await worker.terminate().catch(() => {}); ocrBusy = false; if (cropDialog.open) cropRead.disabled = !selection; }
+  };
   document.querySelector('#save-button').addEventListener('click', async () => {
     const location = document.querySelector('#location').value.trim(), recorder = document.querySelector('#recorder').value.trim(), button = document.querySelector('#save-button');
     if (reading.value === '' || !Number.isFinite(Number(reading.value)) || Number(reading.value) < 0 || !recorder || !location) { status.textContent = 'กรุณากรอกตำแหน่ง เลขมิเตอร์ และชื่อผู้บันทึกให้ครบ'; return; }
