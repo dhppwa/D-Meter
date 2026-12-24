@@ -307,7 +307,40 @@ function render() {
     comparison.textContent = `ผลเทียบจากรอบล่าสุด ${Number(value.toFixed(3))} หน่วย`;
   }
   reading.addEventListener('input', compare);
-  document.querySelector('#edit-reading').addEventListener('click', () => { reading.readOnly = false; reading.focus(); });
+  main.insertAdjacentHTML('beforeend', `<dialog id="manual-reading-dialog"><form id="manual-reading-form"><h2>กรอกเลขมิเตอร์</h2><label class="field-label" for="manual-reading-value">เลขมิเตอร์ (${page.unit})</label><input id="manual-reading-value" type="text" inputmode="none" autocomplete="off" placeholder="0.00" required><div class="manual-keypad" aria-label="แป้นตัวเลข">${['1','2','3','4','5','6','7','8','9','.','0','delete'].map(key => `<button type="button" data-number-key="${key}" ${key === 'delete' ? 'aria-label="ลบตัวเลข"' : ''}>${key === 'delete' ? '⌫ ลบ' : key}</button>`).join('')}</div><p id="manual-reading-error" role="status"></p><div class="crop-actions"><button type="button" id="manual-reading-cancel" class="secondary">ยกเลิก</button><button type="submit">ตกลง</button></div></form></dialog>`);
+  const manualDialog = document.querySelector('#manual-reading-dialog'), manualValue = document.querySelector('#manual-reading-value'), manualError = document.querySelector('#manual-reading-error');
+  function openManualReading() {
+    manualValue.value = reading.value; manualError.textContent = '';
+    if (!manualDialog.open) manualDialog.showModal();
+    manualValue.focus(); manualValue.select();
+  }
+  document.querySelector('#edit-reading').addEventListener('click', openManualReading);
+  reading.addEventListener('click', openManualReading);
+  manualDialog.querySelector('.manual-keypad').addEventListener('click', event => {
+    const button = event.target.closest('[data-number-key]');
+    if (!button) return;
+    const key = button.dataset.numberKey, current = manualValue.value;
+    let start = manualValue.selectionStart ?? current.length, end = manualValue.selectionEnd ?? start;
+    if (key === 'delete') {
+      if (start === end && start > 0) start--;
+      manualValue.setRangeText('', start, end, 'end');
+    } else {
+      if (key === '.' && (current.slice(0, start) + current.slice(end)).includes('.')) return;
+      manualValue.setRangeText(key === '.' && start === 0 ? '0.' : key, start, end, 'end');
+    }
+    manualError.textContent = '';
+  });
+  document.querySelector('#manual-reading-cancel').onclick = () => manualDialog.close();
+  document.querySelector('#manual-reading-form').onsubmit = event => {
+    event.preventDefault();
+    const value = manualValue.value.trim().replace(',', '.');
+    if (!/^\d+(?:\.\d+)?$/.test(value) || !Number.isFinite(Number(value))) {
+      manualError.textContent = 'กรุณากรอกตัวเลขมิเตอร์ที่ถูกต้อง'; manualValue.focus(); return;
+    }
+    reading.value = value; reading.readOnly = true;
+    reading.dispatchEvent(new Event('input', { bubbles: true }));
+    manualDialog.close();
+  };
   let photo = '', photoVersion = 0, readingVersion = 0;
   reading.addEventListener('input', () => { readingVersion++; });
   main.insertAdjacentHTML('beforeend', `<dialog id="meter-camera-dialog"><h2>ถ่ายรูปมิเตอร์</h2><p>จัดตัวเลขมิเตอร์ให้อยู่ในกรอบ แล้วกดถ่ายรูป</p><div class="meter-camera-view"><video id="meter-camera-video" autoplay playsinline muted></video><div class="meter-camera-guide" aria-hidden="true"></div></div><p id="meter-camera-status" role="status"></p><div class="crop-actions"><button type="button" id="meter-camera-close" class="secondary">ยกเลิก</button><button type="button" id="meter-camera-capture" disabled>📷 ถ่ายรูป</button></div><button type="button" id="meter-camera-fallback" class="secondary">ใช้กล้องของเครื่อง</button></dialog><dialog id="crop-dialog"><h2>เลือกตัวเลขมิเตอร์</h2><p>ลากกรอบครอบเฉพาะตัวเลขที่ต้องการอ่าน</p><canvas id="crop-canvas" aria-label="ภาพมิเตอร์สำหรับเลือกบริเวณตัวเลข"></canvas><p id="crop-status" role="status"></p><div class="crop-actions"><button type="button" id="crop-close" class="secondary">กรอกเอง</button><button type="button" id="crop-read" disabled>อ่านตัวเลข</button></div></dialog>`);
@@ -350,7 +383,7 @@ function render() {
   function finishSelection() { if (!dragStart) return; dragStart = null; cropRead.disabled = !selection || selection.width < 8 || selection.height < 8; cropStatus.textContent = cropRead.disabled ? 'กรุณาลากกรอบให้ครอบตัวเลข' : ''; }
   cropCanvas.addEventListener('pointerup', finishSelection);
   cropCanvas.addEventListener('pointercancel', () => { dragStart = null; selection = null; cropRead.disabled = true; drawCrop(); });
-  document.querySelector('#crop-close').onclick = () => { cropDialog.close(); reading.readOnly = false; status.textContent = 'กรุณากรอกเลขมิเตอร์ด้วยตนเอง'; showWarning(status.textContent, 'อ่านเลขจากภาพไม่ได้'); };
+  document.querySelector('#crop-close').onclick = () => { cropDialog.close(); openManualReading(); };
   function processPhoto(dataUrl, version = ++photoVersion) {
       const image = new Image();
       image.onerror = () => { if (version === photoVersion && reading.isConnected) { status.textContent = 'ไม่รองรับรูปนี้ กรุณาลองถ่ายใหม่'; showWarning(status.textContent); } };

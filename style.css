@@ -39,3 +39,6 @@
 #success-dialog.is-warning button{background:#b96b12}
 html,body{touch-action:pan-x pan-y}
 
+#manual-reading-dialog{width:min(88vw,360px);padding:22px;text-align:left;border:0;border-radius:22px}#manual-reading-dialog h2{margin:0 0 18px;font-size:21px}#manual-reading-value{font-size:22px;width:100%;margin-top:8px}#manual-reading-error{min-height:1.3em;font-size:12px;color:#b34f47}#manual-reading-dialog .crop-actions{justify-content:flex-end}
+
+.manual-keypad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:14px}.manual-keypad button{margin:0;min-height:48px;padding:8px;background:#edf4f5;color:#17263e;border:1px solid #dce7e9;border-radius:12px;font-size:20px;font-weight:700;touch-action:manipulation}.manual-keypad button[data-number-key="delete"]{font-size:14px;color:#a44940;background:#fff1ef}#manual-reading-dialog{max-height:90dvh;overflow:auto}
