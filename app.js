@@ -39,6 +39,16 @@ successDialog.innerHTML = '<div class="success-symbol" aria-hidden="true">✓</d
 document.body.appendChild(successDialog);
 successDialog.querySelector('button').onclick = () => successDialog.close();
 function showSuccess(message) {
+  successDialog.classList.remove('is-warning');
+  successDialog.querySelector('.success-symbol').textContent = '✓';
+  successDialog.querySelector('#success-title').textContent = 'สำเร็จ';
+  successDialog.querySelector('#success-message').textContent = message;
+  if (!successDialog.open) successDialog.showModal();
+}
+function showWarning(message, title = 'แจ้งเตือน') {
+  successDialog.classList.add('is-warning');
+  successDialog.querySelector('.success-symbol').textContent = '!';
+  successDialog.querySelector('#success-title').textContent = title;
   successDialog.querySelector('#success-message').textContent = message;
   if (!successDialog.open) successDialog.showModal();
 }
@@ -105,24 +115,24 @@ function renderLocations() {
       if (version !== listVersion || !list.isConnected) return;
       if (data.resource !== 'data1' || !Array.isArray(data.records)) throw new Error('Worker ที่ใช้งานอยู่ยังไม่รองรับตาราง Data1 ต้อง Deploy Worker รุ่นใหม่ก่อน');
       data1Ready = true; rows = append ? rows.concat(data.records) : data.records; next = data.next; draw();
-    } catch (error) { if (version === listVersion && list.isConnected) { data1Ready = false; list.textContent = error instanceof TypeError ? 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตและ Worker แล้วกดรีเฟรช' : (error.message || 'โหลดข้อมูลตำแหน่งไม่สำเร็จ'); more.hidden = true; } }
+    } catch (error) { if (version === listVersion && list.isConnected) { data1Ready = false; list.textContent = error instanceof TypeError ? 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตและ Worker แล้วกดรีเฟรช' : (error.message || 'โหลดข้อมูลตำแหน่งไม่สำเร็จ'); showWarning(list.textContent); more.hidden = true; } }
   }
   document.querySelector('#settings-refresh').onclick = () => load();
   more.onclick = () => load(true);
   cancel.onclick = () => { resetForm(); status.textContent = ''; };
   document.querySelector('#settings-gps').onclick = () => {
-    if (!navigator.geolocation) { status.textContent = 'อุปกรณ์นี้ไม่รองรับ GPS'; return; }
+    if (!navigator.geolocation) { status.textContent = 'อุปกรณ์นี้ไม่รองรับ GPS'; showWarning(status.textContent); return; }
     status.textContent = 'กำลังค้นหาพิกัด GPS...';
-    navigator.geolocation.getCurrentPosition(position => { if (!locationInput.isConnected) return; locationInput.value = position.coords.latitude.toFixed(6) + ', ' + position.coords.longitude.toFixed(6); status.textContent = 'ได้พิกัด GPS แล้ว'; col1.focus(); }, () => { if (locationInput.isConnected) status.textContent = 'ไม่สามารถระบุพิกัดได้ กรุณาตรวจสอบสิทธิ์ GPS'; }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+    navigator.geolocation.getCurrentPosition(position => { if (!locationInput.isConnected) return; locationInput.value = position.coords.latitude.toFixed(6) + ', ' + position.coords.longitude.toFixed(6); status.textContent = 'ได้พิกัด GPS แล้ว'; showSuccess('ระบุพิกัด GPS สำเร็จ'); col1.focus(); }, () => { if (locationInput.isConnected) { status.textContent = 'ไม่สามารถระบุพิกัดได้ กรุณาตรวจสอบสิทธิ์ GPS'; showWarning(status.textContent); } }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
   };
   form.onsubmit = async event => {
     event.preventDefault(); const location = locationInput.value.trim();
-    if (!validGps(location)) { status.textContent = 'พิกัด GPS ไม่ถูกต้อง: ละติจูดต้องอยู่ระหว่าง -90 ถึง 90 และลองจิจูดระหว่าง -180 ถึง 180 เช่น 13.7563, 100.5018'; locationInput.focus(); return; }
-    if (!data1Ready) { status.textContent = 'ยังเชื่อมต่อ Data1 ไม่ได้ กรุณาตรวจสอบข้อความใต้รายการตำแหน่ง แล้วกดรีเฟรช'; return; }
+    if (!validGps(location)) { status.textContent = 'พิกัด GPS ไม่ถูกต้อง: ละติจูดต้องอยู่ระหว่าง -90 ถึง 90 และลองจิจูดระหว่าง -180 ถึง 180 เช่น 13.7563, 100.5018'; showWarning(status.textContent); locationInput.focus(); return; }
+    if (!data1Ready) { status.textContent = 'ยังเชื่อมต่อ Data1 ไม่ได้ กรุณาตรวจสอบข้อความใต้รายการตำแหน่ง แล้วกดรีเฟรช'; showWarning(status.textContent); return; }
     save.disabled = true; status.textContent = 'กำลังบันทึก...';
     const editing = editId !== null;
     try { await data1Request(editing ? 'PUT' : 'POST', { location, colum1: col1.value.trim(), colum2: col2.value.trim() }, editing ? { id: editId } : {}); resetForm(); status.textContent = 'บันทึกข้อมูลเรียบร้อยแล้ว'; showSuccess(editing ? 'แก้ไขตำแหน่งสำเร็จ' : 'บันทึกตำแหน่งสำเร็จ'); await load(); }
-    catch (error) { status.textContent = error instanceof TypeError ? 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตและ Worker' : (error.message || 'บันทึกไม่สำเร็จ กรุณาลองอีกครั้ง'); } finally { save.disabled = false; }
+    catch (error) { status.textContent = error instanceof TypeError ? 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตและ Worker' : (error.message || 'บันทึกไม่สำเร็จ กรุณาลองอีกครั้ง'); showWarning(status.textContent); } finally { save.disabled = false; }
   };
   list.onclick = async event => {
     const edit = event.target.closest('[data-edit]'), del = event.target.closest('[data-delete]');
@@ -132,7 +142,7 @@ function renderLocations() {
     if (!confirm('ยืนยันการลบตำแหน่ง ' + row.location + ' หรือไม่?')) return;
     del.disabled = true; status.textContent = 'กำลังลบ...';
     try { await data1Request('DELETE', null, { id }); if (editId === id) resetForm(); status.textContent = 'ลบตำแหน่งเรียบร้อยแล้ว'; showSuccess('ลบตำแหน่งสำเร็จ'); await load(); }
-    catch { status.textContent = 'ลบไม่สำเร็จ กรุณาลองอีกครั้ง'; del.disabled = false; }
+    catch { status.textContent = 'ลบไม่สำเร็จ กรุณาลองอีกครั้ง'; showWarning(status.textContent); del.disabled = false; }
   };
   load();
 }
@@ -258,7 +268,7 @@ function render() {
       if (version === searchVersion && locationField.isConnected) { priorState = 'error'; compare(); }
     }
   }
-  async function loadLabels() {
+  async function loadLabels(showDialog = true) {
     const value = locationField.value.trim(), version = ++labelVersion;
     selectedRecord = null; clearLabels(); ++searchVersion; prior = []; priorState = 'idle'; compare();
     if (!value) { labelStatus.textContent = ''; return; }
@@ -269,6 +279,7 @@ function render() {
       const matches = rows.filter(row => normalizeLocation(row.colum2) === normalizeLocation(value));
       if (matches.length !== 1) {
         labelStatus.textContent = matches.length ? 'พบตำแหน่งซ้ำใน Data1 กรุณาตรวจสอบฐานข้อมูล' : 'ไม่พบตำแหน่งใน Data1';
+        if (showDialog) showWarning(labelStatus.textContent, 'ไม่พบตำแหน่ง');
         return;
       }
       selectedRecord = matches[0];
@@ -276,14 +287,14 @@ function render() {
       labels[1].textContent = selectedRecord.colum2 || '—';
       labelStatus.textContent = ''; loadPrior();
     } catch {
-      if (version === labelVersion && locationField.isConnected) labelStatus.textContent = 'ไม่สามารถโหลดข้อมูลตำแหน่งได้ กรุณาลองใหม่';
+      if (version === labelVersion && locationField.isConnected) { labelStatus.textContent = 'ไม่สามารถโหลดข้อมูลตำแหน่งได้ กรุณาลองใหม่'; if (showDialog) showWarning(labelStatus.textContent); }
     }
   }
   clearLabels();
   locationField.addEventListener('input', () => {
     ++labelVersion; ++searchVersion; selectedRecord = null; clearTimeout(labelTimer); clearLabels();
     prior = []; priorState = 'idle'; compare(); labelStatus.textContent = '';
-    labelTimer = setTimeout(loadLabels, 500);
+    labelTimer = setTimeout(() => loadLabels(false), 500);
   });
   locationField.addEventListener('change', () => { clearTimeout(labelTimer); loadLabels(); });
   function compare() {
@@ -339,10 +350,10 @@ function render() {
   function finishSelection() { if (!dragStart) return; dragStart = null; cropRead.disabled = !selection || selection.width < 8 || selection.height < 8; cropStatus.textContent = cropRead.disabled ? 'กรุณาลากกรอบให้ครอบตัวเลข' : ''; }
   cropCanvas.addEventListener('pointerup', finishSelection);
   cropCanvas.addEventListener('pointercancel', () => { dragStart = null; selection = null; cropRead.disabled = true; drawCrop(); });
-  document.querySelector('#crop-close').onclick = () => { cropDialog.close(); reading.readOnly = false; status.textContent = 'กรุณากรอกเลขมิเตอร์ด้วยตนเอง'; };
+  document.querySelector('#crop-close').onclick = () => { cropDialog.close(); reading.readOnly = false; status.textContent = 'กรุณากรอกเลขมิเตอร์ด้วยตนเอง'; showWarning(status.textContent, 'อ่านเลขจากภาพไม่ได้'); };
   function processPhoto(dataUrl, version = ++photoVersion) {
       const image = new Image();
-      image.onerror = () => { if (version === photoVersion && reading.isConnected) status.textContent = 'ไม่รองรับรูปนี้ กรุณาลองถ่ายใหม่'; };
+      image.onerror = () => { if (version === photoVersion && reading.isConnected) { status.textContent = 'ไม่รองรับรูปนี้ กรุณาลองถ่ายใหม่'; showWarning(status.textContent); } };
       image.onload = () => {
         if (version !== photoVersion || !reading.isConnected) return;
         photo = dataUrl; cropImage = image;
@@ -360,7 +371,7 @@ function render() {
   photoInput.addEventListener('change', event => {
     const file = event.target.files[0]; if (!file) return;
     const version = ++photoVersion, reader = new FileReader();
-    reader.onerror = () => { if (version === photoVersion && reading.isConnected) status.textContent = 'เปิดรูปไม่สำเร็จ กรุณาลองถ่ายใหม่'; };
+    reader.onerror = () => { if (version === photoVersion && reading.isConnected) { status.textContent = 'เปิดรูปไม่สำเร็จ กรุณาลองถ่ายใหม่'; showWarning(status.textContent); } };
     reader.onload = () => { if (version === photoVersion && reading.isConnected) processPhoto(reader.result, version); };
     reader.readAsDataURL(file); event.target.value = '';
   });
@@ -383,20 +394,21 @@ function render() {
       if (matches.length !== 1) {
         cropStatus.textContent = matches.length ? 'พบตัวเลขหลายชุด กรุณาปรับกรอบเฉพาะเลขมิเตอร์แล้วลองใหม่' : 'ไม่พบเลขมิเตอร์ กรุณาปรับกรอบหรือกรอกเอง';
         status.textContent = 'อ่านเลขอัตโนมัติไม่ชัด กรุณาตรวจกรอบและกดอ่านอีกครั้ง หรือกรอกเอง';
+        showWarning(status.textContent, 'อ่านเลขไม่ชัด');
         if (!cropDialog.open) cropDialog.showModal();
         return;
       }
       if (readingVersion !== inputVersion) { cropStatus.textContent = 'มีการแก้ไขเลขมิเตอร์ระหว่างอ่าน กรุณาตรวจสอบค่าที่กรอก'; return; }
       reading.value = matches[0].replace(',', '.'); reading.readOnly = false; readingVersion++; compare();
-      if (cropDialog.open) cropDialog.close(); status.textContent = 'อ่านเลขจากรูปแล้ว กรุณาตรวจสอบกับมิเตอร์ก่อนบันทึก';
-    } catch { if (version === photoVersion) { cropStatus.textContent = 'อ่านรูปไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่ หรือกรอกเอง'; status.textContent = 'อ่านเลขอัตโนมัติไม่สำเร็จ กรุณาลองอีกครั้งหรือกรอกเอง'; if (!cropDialog.open) cropDialog.showModal(); } }
+      if (cropDialog.open) cropDialog.close(); status.textContent = 'อ่านเลขจากรูปแล้ว กรุณาตรวจสอบกับมิเตอร์ก่อนบันทึก'; showSuccess(status.textContent);
+    } catch { if (version === photoVersion) { cropStatus.textContent = 'อ่านรูปไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่ หรือกรอกเอง'; status.textContent = 'อ่านเลขอัตโนมัติไม่สำเร็จ กรุณาลองอีกครั้งหรือกรอกเอง'; showWarning(status.textContent, 'อ่านเลขจากภาพไม่ได้'); if (!cropDialog.open) cropDialog.showModal(); } }
     finally { if (worker) await worker.terminate().catch(() => {}); ocrBusy = false; if (cropDialog.open) cropRead.disabled = !selection; }
   }
   cropRead.onclick = () => recognizeMeterReading();
   document.querySelector('#save-button').addEventListener('click', async () => {
     const record = selectedRecord, recorder = document.querySelector('#recorder').value.trim(), button = document.querySelector('#save-button');
-    if (!record) { status.textContent = 'กรุณาเลือกตำแหน่งที่ตรงกับ Data1 ก่อนบันทึก'; return; }
-    if (reading.value === '' || !Number.isFinite(Number(reading.value)) || Number(reading.value) < 0 || !recorder) { status.textContent = 'กรุณากรอกตำแหน่ง เลขมิเตอร์ และชื่อผู้บันทึกให้ครบ'; return; }
+    if (!record) { status.textContent = 'กรุณาเลือกตำแหน่งที่ตรงกับ Data1 ก่อนบันทึก'; showWarning(status.textContent); return; }
+    if (reading.value === '' || !Number.isFinite(Number(reading.value)) || Number(reading.value) < 0 || !recorder) { status.textContent = 'กรุณากรอกตำแหน่ง เลขมิเตอร์ และชื่อผู้บันทึกให้ครบ'; showWarning(status.textContent); return; }
     const controls = [...document.querySelectorAll('.meter-workspace input, .meter-workspace button')];
     controls.forEach(control => { control.disabled = true; }); status.textContent = 'กำลังบันทึก...';
     try {
@@ -409,7 +421,7 @@ function render() {
       status.textContent = result.updated ? 'อัปเดตข้อมูลของวันนี้เรียบร้อยแล้ว พร้อมบันทึกรายการใหม่' : 'บันทึกสำเร็จ พร้อมบันทึกรายการใหม่';
       showSuccess(result.updated ? 'แก้ไขข้อมูลมิเตอร์สำเร็จ' : 'บันทึกข้อมูลมิเตอร์สำเร็จ');
     }
-    catch (error) { status.textContent = error.message || 'บันทึกไม่สำเร็จ กรุณาลองใหม่'; } finally { controls.forEach(control => { control.disabled = false; }); }
+    catch (error) { status.textContent = error.message || 'บันทึกไม่สำเร็จ กรุณาลองใหม่'; showWarning(status.textContent, error.message?.includes('เกิน 30 เมตร') ? 'อยู่นอกระยะ' : 'บันทึกไม่สำเร็จ'); } finally { controls.forEach(control => { control.disabled = false; }); }
   });
   const historyDialog = document.querySelector('#history-dialog');
   document.querySelector('#history-image-dialog')?.remove();
@@ -496,7 +508,7 @@ function render() {
       if (!item || historyBusy || !confirm(`ยืนยันลบรายการเลขมิเตอร์ ${item.reading} วันที่ ${historyTime(item.recorded_at)} หรือไม่?`)) return;
       historyBusy = true; del.disabled = true; del.textContent = 'กำลังลบ...';
       try { await api(key, 'DELETE', null, '', 'history', { id: item.id }); if (!historyDialog.open || !historyContent.isConnected) return; historyRecords.splice(index, 1); showHistoryList(); showSuccess('ลบประวัติมิเตอร์สำเร็จ'); }
-      catch (error) { if (historyDialog.open && historyContent.isConnected) { del.disabled = false; del.textContent = 'ลบ'; window.alert(error.message || 'ลบรายการไม่สำเร็จ'); } }
+      catch (error) { if (historyDialog.open && historyContent.isConnected) { del.disabled = false; del.textContent = 'ลบ'; showWarning(error.message || 'ลบรายการไม่สำเร็จ'); } }
       finally { historyBusy = false; }
       return;
     }
