@@ -270,8 +270,12 @@ function render() {
         photo = dataUrl; cropImage = image;
         const preview = document.querySelector('#photo-preview'); preview.src = photo; preview.hidden = false; document.querySelector('#photo-placeholder').hidden = true;
         const scale = Math.min(1, 1200 / Math.max(image.naturalWidth, image.naturalHeight)); cropCanvas.width = Math.max(1, Math.round(image.naturalWidth * scale)); cropCanvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-        selection = null; cropRead.disabled = true; cropStatus.textContent = ''; drawCrop();
-        status.textContent = ''; if (!cropDialog.open) cropDialog.showModal();
+        // Try the camera guide area automatically so the user does not need to
+        // draw a crop box or press a separate OCR button after taking a photo.
+        selection = { x: cropCanvas.width * 0.1, y: cropCanvas.height * 0.36, width: cropCanvas.width * 0.8, height: cropCanvas.height * 0.28 };
+        cropRead.disabled = false; cropStatus.textContent = ''; drawCrop();
+        status.textContent = 'กำลังอ่านเลขมิเตอร์จากรูป...';
+        recognizeMeterReading(version);
       };
       image.src = dataUrl;
   }
@@ -282,9 +286,9 @@ function render() {
     reader.onload = () => { if (version === photoVersion && reading.isConnected) processPhoto(reader.result, version); };
     reader.readAsDataURL(file); event.target.value = '';
   });
-  cropRead.onclick = async () => {
+  async function recognizeMeterReading(version = photoVersion) {
     if (!selection || !cropImage || ocrBusy) return;
-    const version = photoVersion, inputVersion = readingVersion, area = { ...selection };
+    const inputVersion = readingVersion, area = { ...selection };
     ocrBusy = true; cropRead.disabled = true; cropStatus.textContent = 'กำลังอ่านตัวเลข อาจใช้เวลาสักครู่...';
     let worker;
     try {
@@ -296,15 +300,21 @@ function render() {
       worker = await Tesseract.createWorker('eng');
       await worker.setParameters({ tessedit_char_whitelist: '0123456789.,', tessedit_pageseg_mode: '7' });
       const result = await worker.recognize(canvas);
-      if (version !== photoVersion || !reading.isConnected || !cropDialog.open) return;
+      if (version !== photoVersion || !reading.isConnected) return;
       const matches = result.data.text.match(/\d+(?:[.,]\d+)?/g) || [];
-      if (matches.length !== 1) { cropStatus.textContent = matches.length ? 'พบตัวเลขหลายชุด กรุณาลากกรอบเฉพาะเลขมิเตอร์แล้วลองใหม่' : 'ไม่พบตัวเลข กรุณาลากกรอบใหม่หรือกรอกเอง'; return; }
+      if (matches.length !== 1) {
+        cropStatus.textContent = matches.length ? 'พบตัวเลขหลายชุด กรุณาปรับกรอบเฉพาะเลขมิเตอร์แล้วลองใหม่' : 'ไม่พบเลขมิเตอร์ กรุณาปรับกรอบหรือกรอกเอง';
+        status.textContent = 'อ่านเลขอัตโนมัติไม่ชัด กรุณาตรวจกรอบและกดอ่านอีกครั้ง หรือกรอกเอง';
+        if (!cropDialog.open) cropDialog.showModal();
+        return;
+      }
       if (readingVersion !== inputVersion) { cropStatus.textContent = 'มีการแก้ไขเลขมิเตอร์ระหว่างอ่าน กรุณาตรวจสอบค่าที่กรอก'; return; }
       reading.value = matches[0].replace(',', '.'); reading.readOnly = false; readingVersion++; compare();
-      cropDialog.close(); status.textContent = 'อ่านเลขจากรูปแล้ว กรุณาตรวจสอบกับมิเตอร์ก่อนบันทึก';
-    } catch { if (version === photoVersion && cropDialog.open) cropStatus.textContent = 'อ่านรูปไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่ หรือกรอกเอง'; }
+      if (cropDialog.open) cropDialog.close(); status.textContent = 'อ่านเลขจากรูปแล้ว กรุณาตรวจสอบกับมิเตอร์ก่อนบันทึก';
+    } catch { if (version === photoVersion) { cropStatus.textContent = 'อ่านรูปไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่ หรือกรอกเอง'; status.textContent = 'อ่านเลขอัตโนมัติไม่สำเร็จ กรุณาลองอีกครั้งหรือกรอกเอง'; if (!cropDialog.open) cropDialog.showModal(); } }
     finally { if (worker) await worker.terminate().catch(() => {}); ocrBusy = false; if (cropDialog.open) cropRead.disabled = !selection; }
-  };
+  }
+  cropRead.onclick = () => recognizeMeterReading();
   document.querySelector('#save-button').addEventListener('click', async () => {
     const location = document.querySelector('#location').value.trim(), recorder = document.querySelector('#recorder').value.trim(), button = document.querySelector('#save-button');
     if (reading.value === '' || !Number.isFinite(Number(reading.value)) || Number(reading.value) < 0 || !recorder || !location) { status.textContent = 'กรุณากรอกตำแหน่ง เลขมิเตอร์ และชื่อผู้บันทึกให้ครบ'; return; }
