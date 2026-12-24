@@ -1,34 +1,11 @@
 const main = document.querySelector('main');
 main.querySelector('.section-heading').insertAdjacentHTML('beforebegin', '<a class="settings-menu-link" href="#locations"><span class="settings-menu-icon" aria-hidden="true">⌖</span><span>ตั้งค่าตำแหน่ง</span><span class="arrow" aria-hidden="true">↗</span></a>');
 const home = main.innerHTML;
-const API_URL = 'https://pwa-dmeter-api.dhp-pwa.workers.dev'; // ใส่ URL ของ Cloudflare Worker
-async function api(type, method = 'GET', data, locationFilter = '', resource = '', params = {}) {
- if (!API_URL) throw new Error('ยังไม่ได้ตั้งค่า API_URL');
- const url = new URL(API_URL); url.searchParams.set('type', type); if (locationFilter) url.searchParams.set('location', locationFilter); if (resource) url.searchParams.set('resource', resource); for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
- const response = await fetch(url, { method, headers: data ? { 'Content-Type': 'application/json' } : {}, ...(data ? { body: JSON.stringify(data) } : {}) });
- if (!response.ok) {
-   const body = await response.json().catch(() => ({}));
-   if (body.error === 'Location not found in Data1') throw new Error('ไม่พบตำแหน่งใน Data1 กรุณาตั้งค่าตำแหน่งก่อนบันทึก');
-   if (response.status === 409) throw new Error('พบรายการเดิมซ้ำหลายรายการในวันนี้ กรุณาตรวจสอบข้อมูลเดิมก่อนบันทึก');
-   if (resource === 'history' && response.status === 405) throw new Error('Worker ที่ใช้งานอยู่ยังไม่รองรับการแก้ไขหรือลบประวัติ กรุณาอัปเดต Worker');
-   throw new Error('เชื่อมต่อฐานข้อมูลไม่สำเร็จ (' + response.status + ')');
- } return response.json();
-}
 async function shrinkPhoto(dataUrl) {
  if (!dataUrl) return ''; const img = new Image(); img.src = dataUrl; await img.decode();
  const scale = Math.min(1, 1200 / Math.max(img.naturalWidth, img.naturalHeight)); const canvas = document.createElement('canvas');
  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height); return canvas.toDataURL('image/jpeg', 0.75);
-}
-async function data1Request(method = 'GET', data, params = {}) {
-  const url = new URL(API_URL); url.searchParams.set('type', 'water'); url.searchParams.set('resource', 'data1');
-  for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
-  const response = await fetch(url, { method, headers: data ? { 'Content-Type': 'application/json' } : {}, ...(data ? { body: JSON.stringify(data) } : {}) });
-  if (!response.ok) {
-    if (response.status === 400 || response.status === 405 || response.status === 404) throw new Error('เซิร์ฟเวอร์ยังไม่รองรับการจัดการ Data1 หรือข้อมูลไม่ถูกต้อง (' + response.status + ')');
-    throw new Error('เซิร์ฟเวอร์ตอบกลับผิดพลาด (' + response.status + ')');
-  }
-  return response.json();
 }
 function validGps(value) {
   const match = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*$/.exec(value);
@@ -228,9 +205,9 @@ function render() {
       throw error;
     }
   }
-  document.querySelector('#location').addEventListener('change', () => { if (API_URL) loadPrior().catch(() => {}); });
+  document.querySelector('#location').addEventListener('change', () => { if (window.API_BASE_URL) loadPrior().catch(() => {}); });
   locationField.addEventListener('input', () => { ++searchVersion; prior = []; priorState = 'idle'; compare(); });
-  if (API_URL) loadPrior().catch(() => {});
+  if (window.API_BASE_URL) loadPrior().catch(() => {});
   function compare() {
     if (reading.value === '') { comparison.textContent = 'ผลเทียบจากรอบล่าสุด XX หน่วย'; return; }
     if (priorState === 'loading') { comparison.textContent = 'กำลังตรวจสอบค่ารอบก่อน...'; return; }
@@ -334,8 +311,6 @@ function render() {
     const controls = [...document.querySelectorAll('.meter-workspace input, .meter-workspace button')];
     controls.forEach(control => { control.disabled = true; }); status.textContent = 'กำลังบันทึก...';
     try {
-      const capabilities = await api(key, 'GET', null, '', 'capabilities');
-      if (capabilities.daily_upsert !== 1) throw new Error('Worker ยังไม่รองรับการป้องกันบันทึกซ้ำ กรุณาอัปเดต Worker ก่อนบันทึก');
       const result = await api(key, 'POST', { location, recorder, reading: Number(reading.value), photo: await shrinkPhoto(photo) });
       ++photoVersion; ++readingVersion; ++labelVersion; ++searchVersion; clearTimeout(labelTimer);
       photo = ''; cropImage = null; selection = null; photoInput.value = ''; document.querySelector('#photo-preview').removeAttribute('src'); document.querySelector('#photo-preview').hidden = true; document.querySelector('#photo-placeholder').hidden = false;

@@ -1,0 +1,9 @@
+name = "pwa-dmeter-api"
+main = "cloudflare-worker.js"
+compatibility_date = "2026-12-01"
+account_id = "d40800c60586e11a5a7eaa8ce3cdbf4b"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "pwa-dmeter-db"
+database_id = "d517dfa9-b691-4cbf-8950-87d303117833"

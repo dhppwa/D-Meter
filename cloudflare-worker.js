@@ -65,32 +65,70 @@ export default {
         }
         return reply({ record: nearest });
       }
+      if (request.method === 'DELETE' && url.searchParams.get('resource') === 'history') {
+        const id = url.searchParams.get('id');
+        if (!id || !/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return reply({ error: 'Invalid ID' }, 400);
+        const result = await env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(Number(id)).run();
+        return result.meta.changes ? reply({ ok: true }) : reply({ error: 'Not found' }, 404);
+      }
+      if (request.method === 'GET' && url.searchParams.has('id')) {
+        const id = url.searchParams.get('id');
+        if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return reply({ error: 'Invalid ID' }, 400);
+        const record = await env.DB.prepare(`SELECT id, meter_type, colum1, colum2, location, reading, recorder, recorded_at, photo, data1_id FROM ${table} WHERE id = ?`).bind(Number(id)).first();
+        if (!record) return reply({ error: 'Not found' }, 404);
+        const priorRows = record.data1_id
+          ? await env.DB.prepare(`SELECT id, reading, location, data1_id FROM ${table} WHERE id < ? AND (data1_id = ? OR data1_id IS NULL) ORDER BY id DESC LIMIT 100`).bind(Number(id), record.data1_id).all()
+          : await env.DB.prepare(`SELECT id, reading, location, data1_id FROM ${table} WHERE id < ? ORDER BY id DESC LIMIT 100`).bind(Number(id)).all();
+        const point = coordinates(record.location);
+        const previous = priorRows.results.find(row => record.data1_id && row.data1_id === record.data1_id || point && coordinates(row.location) && distance(point, coordinates(row.location)) <= GPS_RADIUS_METERS);
+        return reply({ record, previous_reading: previous?.reading ?? 0 });
+      }
       if (request.method === 'GET') {
         const location = url.searchParams.get('location');
         if (location) {
           const point = coordinates(location);
           if (!point) {
-            const result = await env.DB.prepare(`SELECT id, location, reading, recorder, recorded_at FROM ${table} WHERE location = ? ORDER BY id DESC LIMIT 1`).bind(location).all();
+            const result = await env.DB.prepare(`SELECT id, colum1, colum2, location, reading, recorder, recorded_at FROM ${table} WHERE location = ? ORDER BY id DESC LIMIT 100`).bind(location).all();
             return reply({ records: result.results });
           }
           // Conservative bounding box, then exact distance. Date line and poles are handled by omitting longitude bounds.
           const latRange = GPS_RADIUS_METERS / 110000;
           const cosLat = Math.cos(point.latitude * Math.PI / 180);
           const lngRange = cosLat > 0.001 ? Math.min(180, GPS_RADIUS_METERS / (110000 * cosLat)) : 180;
-          const sql = `SELECT id, location, reading, recorder, recorded_at FROM ${table} WHERE instr(location, ',') > 0 AND CAST(trim(substr(location, 1, instr(location, ',') - 1)) AS REAL) BETWEEN ? AND ? ORDER BY id DESC`;
+          const sql = `SELECT id, colum1, colum2, location, reading, recorder, recorded_at FROM ${table} WHERE instr(location, ',') > 0 AND CAST(trim(substr(location, 1, instr(location, ',') - 1)) AS REAL) BETWEEN ? AND ? ORDER BY id DESC`;
           const result = await env.DB.prepare(sql).bind(point.latitude - latRange, point.latitude + latRange).all();
           const found = result.results.find(row => { const candidate = coordinates(row.location); return candidate && (lngRange >= 180 || Math.abs(candidate.longitude - point.longitude) <= lngRange || Math.abs(candidate.longitude - point.longitude) >= 360 - lngRange) && distance(point, candidate) <= GPS_RADIUS_METERS; });
           return reply({ records: found ? [found] : [] });
         }
-        const result = await env.DB.prepare(`SELECT id, location, reading, recorder, recorded_at FROM ${table} ORDER BY id DESC LIMIT 100`).all();
+        const result = await env.DB.prepare(`SELECT id, colum1, colum2, location, reading, recorder, recorded_at FROM ${table} ORDER BY id DESC LIMIT 100`).all();
         return reply({ records: result.results });
       }
       if (request.method === 'POST') {
         if (Number(request.headers.get('Content-Length')) > 2000000) return reply({ error: 'Image too large' }, 413);
         const data = await request.json();
         if (typeof data.location !== 'string' || !data.location.trim() || data.location.length > 200 || typeof data.recorder !== 'string' || !data.recorder.trim() || data.recorder.length > 200 || typeof data.reading !== 'number' || !Number.isFinite(data.reading) || data.reading < 0 || (data.photo && (typeof data.photo !== 'string' || data.photo.length > 1500000 || !/^data:image\/(jpeg|png|webp);base64,/.test(data.photo)))) return reply({ error: 'Invalid data or image too large' }, 400);
-        const result = await env.DB.prepare(`INSERT INTO ${table} (meter_type, colum1, colum2, location, reading, recorder, photo) VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(type, '1', '2', data.location.trim(), data.reading, data.recorder.trim(), data.photo || null).run();
-        return reply({ id: result.meta.last_row_id }, 201);
+        const point = coordinates(data.location.trim());
+        let matched = null;
+        if (point) {
+          const latRange = GPS_RADIUS_METERS / 110000;
+          const candidates = await env.DB.prepare("SELECT id, colum1, colum2, location FROM Data1 WHERE instr(location, ',') > 0 AND CAST(trim(substr(location, 1, instr(location, ',') - 1)) AS REAL) BETWEEN ? AND ?").bind(point.latitude - latRange, point.latitude + latRange).all();
+          let nearestDistance = Infinity;
+          for (const row of candidates.results) {
+            const candidate = coordinates(row.location);
+            if (!candidate) continue;
+            const meters = distance(point, candidate);
+            if (meters <= GPS_RADIUS_METERS && (meters < nearestDistance || (meters === nearestDistance && row.id > matched.id))) { matched = row; nearestDistance = meters; }
+          }
+        }
+        if (matched) {
+          const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+          const day = Object.fromEntries(parts.filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
+          const readingDay = `${day.year}-${day.month}-${day.day}`;
+          const existing = await env.DB.prepare(`SELECT id FROM ${table} WHERE data1_id = ? AND reading_day = ? LIMIT 1`).bind(matched.id, readingDay).first();
+          const result = await env.DB.prepare(`INSERT INTO ${table} (meter_type, colum1, colum2, location, reading, recorder, photo, data1_id, reading_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(data1_id, reading_day) WHERE data1_id IS NOT NULL AND reading_day IS NOT NULL DO UPDATE SET meter_type = excluded.meter_type, colum1 = excluded.colum1, colum2 = excluded.colum2, location = excluded.location, reading = excluded.reading, recorder = excluded.recorder, photo = excluded.photo, recorded_at = datetime('now')`).bind(type, matched.colum1 || '', matched.colum2 || '', data.location.trim(), data.reading, data.recorder.trim(), data.photo || null, matched.id, readingDay).run();
+          return reply({ id: existing?.id || result.meta.last_row_id, updated: Boolean(existing) });
+        }
+        return reply({ error: 'Location not found in Data1' }, 400);
       }
       return reply({ error: 'Method not allowed' }, 405);
     } catch { return reply({ error: 'Database error' }, 500); }
