@@ -15,6 +15,7 @@ async function api(type, method = 'GET', data, locationFilter = '', resource = '
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     if (body.error === 'Location not found in Data1') throw new Error('ไม่พบตำแหน่งใน Data1 กรุณาตั้งค่าตำแหน่งก่อนบันทึก');
+    if (body.error === 'GPS_TOO_FAR') throw new Error('บันทึกไม่ได้ ตำแหน่ง GPS ปัจจุบันห่างจากตำแหน่งที่เลือกเกิน 30 เมตร');
     if (response.status === 409) throw new Error('พบรายการเดิมซ้ำหลายรายการในวันนี้ กรุณาตรวจสอบข้อมูลเดิมก่อนบันทึก');
     if (resource === 'history' && response.status === 405) throw new Error('Worker ที่ใช้งานอยู่ยังไม่รองรับการแก้ไขหรือลบประวัติ กรุณาอัปเดต Worker');
     throw new Error('เชื่อมต่อฐานข้อมูลไม่สำเร็จ (' + response.status + ')');

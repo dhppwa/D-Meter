@@ -5,6 +5,33 @@ document.addEventListener('touchstart', event => {
 for (const gesture of ['gesturestart', 'gesturechange', 'gestureend']) {
   document.addEventListener(gesture, event => event.preventDefault(), { passive: false });
 }
+async function checkApiStatus() {
+  const indicator = document.querySelector('#api-status');
+  if (!indicator) return;
+  indicator.className = 'header-tag is-checking';
+  indicator.lastChild.textContent = ' กำลังตรวจสอบฐานข้อมูล';
+  const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const url = new URL(window.API_BASE_URL);
+    url.searchParams.set('type', 'water');
+    const response = await fetch(url, { cache: 'no-store', signal: controller.signal });
+    if (!response.ok) throw new Error('API response error');
+    const data = await response.json();
+    if (!Array.isArray(data.records)) throw new Error('Invalid API response');
+    indicator.className = 'header-tag is-online';
+    indicator.lastChild.textContent = ' เชื่อมต่อฐานข้อมูลแล้ว';
+  } catch {
+    indicator.className = 'header-tag is-offline';
+    indicator.lastChild.textContent = ' เชื่อมต่อฐานข้อมูลไม่ได้';
+  } finally { clearTimeout(timeout); }
+}
+checkApiStatus();
+setInterval(checkApiStatus, 60000);
+window.addEventListener('online', checkApiStatus);
+window.addEventListener('offline', () => {
+  const indicator = document.querySelector('#api-status');
+  if (indicator) { indicator.className = 'header-tag is-offline'; indicator.lastChild.textContent = ' ออฟไลน์'; }
+});
 const successDialog = document.createElement('dialog');
 successDialog.id = 'success-dialog';
 successDialog.setAttribute('aria-labelledby', 'success-title');

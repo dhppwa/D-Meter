@@ -118,6 +118,8 @@ export default {
         if (data.data1_id != null) {
           if (!Number.isSafeInteger(data.data1_id) || data.data1_id < 1 || !point) return reply({ error: 'Invalid location' }, 400);
           matched = await env.DB.prepare('SELECT id, colum1, colum2, location FROM Data1 WHERE id = ?').bind(data.data1_id).first();
+          const savedPoint = matched && coordinates(matched.location);
+          if (matched && (!savedPoint || distance(point, savedPoint) > GPS_RADIUS_METERS)) return reply({ error: 'GPS_TOO_FAR', max_distance_meters: GPS_RADIUS_METERS }, 400);
         } else if (point) {
           const latRange = GPS_RADIUS_METERS / 110000;
           const candidates = await env.DB.prepare("SELECT id, colum1, colum2, location FROM Data1 WHERE instr(location, ',') > 0 AND CAST(trim(substr(location, 1, instr(location, ',') - 1)) AS REAL) BETWEEN ? AND ?").bind(point.latitude - latRange, point.latitude + latRange).all();
