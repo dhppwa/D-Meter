@@ -1,4 +1,10 @@
 const main = document.querySelector('main');
+document.addEventListener('touchstart', event => {
+  if (event.touches.length > 1) event.preventDefault();
+}, { passive: false });
+for (const gesture of ['gesturestart', 'gesturechange', 'gestureend']) {
+  document.addEventListener(gesture, event => event.preventDefault(), { passive: false });
+}
 const successDialog = document.createElement('dialog');
 successDialog.id = 'success-dialog';
 successDialog.setAttribute('aria-labelledby', 'success-title');

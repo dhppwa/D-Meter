@@ -33,3 +33,4 @@
 #success-dialog h2{margin:4px 0;font-size:21px}
 #success-dialog p{margin:8px 0 12px;color:#526579}
 #success-dialog button{min-width:110px;margin-top:6px;background:#16835d}
+html,body{touch-action:pan-x pan-y}
