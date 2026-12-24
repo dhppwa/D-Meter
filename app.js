@@ -1,4 +1,14 @@
 const main = document.querySelector('main');
+const successDialog = document.createElement('dialog');
+successDialog.id = 'success-dialog';
+successDialog.setAttribute('aria-labelledby', 'success-title');
+successDialog.innerHTML = '<div class="success-symbol" aria-hidden="true">✓</div><h2 id="success-title">สำเร็จ</h2><p id="success-message"></p><button type="button">ตกลง</button>';
+document.body.appendChild(successDialog);
+successDialog.querySelector('button').onclick = () => successDialog.close();
+function showSuccess(message) {
+  successDialog.querySelector('#success-message').textContent = message;
+  if (!successDialog.open) successDialog.showModal();
+}
 main.querySelector('.section-heading').insertAdjacentHTML('beforebegin', '<a class="settings-menu-link" href="#locations"><span class="settings-menu-icon" aria-hidden="true">⌖</span><span>ตั้งค่าตำแหน่ง</span><span class="arrow" aria-hidden="true">↗</span></a>');
 const home = main.innerHTML;
 async function shrinkPhoto(dataUrl) {
@@ -10,6 +20,22 @@ async function shrinkPhoto(dataUrl) {
 function validGps(value) {
   const match = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*$/.exec(value);
   return !!match && Math.abs(Number(match[1])) <= 90 && Math.abs(Number(match[2])) <= 180;
+}
+function locationFromQr(value) {
+  const raw = String(value || '').trim();
+  if (!raw || raw.length > 200) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      const code = parsed.colum2 ?? parsed.column2;
+      return typeof code === 'string' || typeof code === 'number' ? String(code).trim() || null : null;
+    }
+  } catch { /* Plain text QR contains Colum2. */ }
+  try {
+    const url = new URL(raw);
+    if (['http:', 'https:'].includes(url.protocol)) return url.searchParams.get('colum2')?.trim() || null;
+  } catch { /* Plain text. */ }
+  return raw;
 }
 function gpsFromQr(value) {
   const text = String(value || '').trim();
@@ -61,7 +87,8 @@ function renderLocations() {
     if (!validGps(location)) { status.textContent = 'พิกัด GPS ไม่ถูกต้อง: ละติจูดต้องอยู่ระหว่าง -90 ถึง 90 และลองจิจูดระหว่าง -180 ถึง 180 เช่น 13.7563, 100.5018'; locationInput.focus(); return; }
     if (!data1Ready) { status.textContent = 'ยังเชื่อมต่อ Data1 ไม่ได้ กรุณาตรวจสอบข้อความใต้รายการตำแหน่ง แล้วกดรีเฟรช'; return; }
     save.disabled = true; status.textContent = 'กำลังบันทึก...';
-    try { await data1Request(editId ? 'PUT' : 'POST', { location, colum1: col1.value.trim(), colum2: col2.value.trim() }, editId ? { id: editId } : {}); resetForm(); status.textContent = 'บันทึกข้อมูลเรียบร้อยแล้ว'; await load(); }
+    const editing = editId !== null;
+    try { await data1Request(editing ? 'PUT' : 'POST', { location, colum1: col1.value.trim(), colum2: col2.value.trim() }, editing ? { id: editId } : {}); resetForm(); status.textContent = 'บันทึกข้อมูลเรียบร้อยแล้ว'; showSuccess(editing ? 'แก้ไขตำแหน่งสำเร็จ' : 'บันทึกตำแหน่งสำเร็จ'); await load(); }
     catch (error) { status.textContent = error instanceof TypeError ? 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตและ Worker' : (error.message || 'บันทึกไม่สำเร็จ กรุณาลองอีกครั้ง'); } finally { save.disabled = false; }
   };
   list.onclick = async event => {
@@ -71,7 +98,7 @@ function renderLocations() {
     if (edit) { editId = id; locationInput.value = row.location; col1.value = row.colum1 || ''; col2.value = row.colum2 || ''; document.querySelector('#form-title').textContent = 'แก้ไขตำแหน่ง'; save.textContent = 'บันทึกการแก้ไข'; cancel.hidden = false; status.textContent = ''; locationInput.focus(); return; }
     if (!confirm('ยืนยันการลบตำแหน่ง ' + row.location + ' หรือไม่?')) return;
     del.disabled = true; status.textContent = 'กำลังลบ...';
-    try { await data1Request('DELETE', null, { id }); if (editId === id) resetForm(); status.textContent = 'ลบตำแหน่งเรียบร้อยแล้ว'; await load(); }
+    try { await data1Request('DELETE', null, { id }); if (editId === id) resetForm(); status.textContent = 'ลบตำแหน่งเรียบร้อยแล้ว'; showSuccess('ลบตำแหน่งสำเร็จ'); await load(); }
     catch { status.textContent = 'ลบไม่สำเร็จ กรุณาลองอีกครั้ง'; del.disabled = false; }
   };
   load();
@@ -150,7 +177,7 @@ function render() {
   const key = location.hash.slice(1), page = pages[key];
   if (key === 'locations') { renderLocations(); return; }
   if (!page) { main.innerHTML = home; return; }
-  main.innerHTML = `<section class="meter-page ${page.tone}"><a class="back-link" href="#home"><span>←</span> หน้าหลัก</a><div class="meter-heading"><div><div class="overline">${page.subtitle}</div><h1>${page.title}</h1></div></div><div class="meter-shell"><div class="meter-face meter-workspace"><div class="meter-face-top"><span>D METER</span><span>${page.subtitle}</span></div><div class="online-clock"><span>วันที่และเวลาออนไลน์</span><strong id="online-time">กำลังเชื่อมต่อ...</strong></div><label class="field-label" for="location">พิกัด GPS</label><div class="location-row"><input id="location" type="text" placeholder="ละติจูด, ลองจิจูด"><button type="button" id="get-gps">📍 GPS</button><button type="button" id="scan-qr" aria-label="เปิดกล้องสแกน QR">▦ <span>สแกน QR</span></button></div><div class="labels-row"><span>1</span><span>2</span></div><div class="reading-grid"><div class="photo-column"><div class="photo-preview"><img id="photo-preview" alt="รูปมิเตอร์ที่ถ่าย" hidden><span id="photo-placeholder">▧<small>รูปมิเตอร์</small></span></div><label class="photo-button" for="photo-input">📷 ถ่ายรูป</label><input id="photo-input" type="file" accept="image/*" capture="environment" hidden></div><div class="reading-column"><label class="field-label" for="reading">เลขมิเตอร์</label><div class="reading-edit"><input id="reading" type="number" min="0" step="any" inputmode="decimal" placeholder="0.00" readonly><button type="button" id="edit-reading" aria-label="แก้ไขเลขมิเตอร์">✎</button></div><span class="reading-unit">${page.unit}</span><p id="comparison">ผลเทียบจากรอบล่าสุด XX หน่วย</p></div></div><div class="bottom-fields"><label class="field-label" for="recorder">ชื่อผู้บันทึก</label><input id="recorder" type="text" placeholder="กรอกชื่อผู้บันทึก" autocomplete="name"><div class="meter-actions"><button type="button" id="history-button">ประวัติ</button><button type="button" id="save-button">บันทึก</button></div><p id="save-status" role="status"></p></div></div></div></section><dialog id="camera-dialog"><h2>สแกน QR</h2><p id="camera-status">หันกล้องไปยัง QR code</p><video id="camera-video" autoplay playsinline muted></video><button type="button" id="close-camera">ปิดกล้อง</button></dialog><dialog id="history-dialog"><h2>ประวัติมิเตอร์</h2><div id="history-list"></div><button type="button" id="close-history">ปิด</button></dialog>`;
+  main.innerHTML = `<section class="meter-page ${page.tone}"><a class="back-link" href="#home"><span>←</span> หน้าหลัก</a><div class="meter-heading"><div><div class="overline">${page.subtitle}</div><h1>${page.title}</h1></div></div><div class="meter-shell"><div class="meter-face meter-workspace"><div class="meter-face-top"><span>D METER</span><span>${page.subtitle}</span></div><div class="online-clock"><span>วันที่และเวลาออนไลน์</span><strong id="online-time">กำลังเชื่อมต่อ...</strong></div><label class="field-label" for="location">ตำแหน่ง</label><div class="location-row"><input id="location" type="text" placeholder="กรอกตำแหน่งหรือสแกน QR" autocomplete="off"><button type="button" id="scan-qr" aria-label="เปิดกล้องสแกน QR">▦ <span>สแกน QR</span></button></div><div class="labels-row"><span>1</span><span>2</span></div><div class="reading-grid"><div class="photo-column"><div class="photo-preview"><img id="photo-preview" alt="รูปมิเตอร์ที่ถ่าย" hidden><span id="photo-placeholder">▧<small>รูปมิเตอร์</small></span></div><label class="photo-button" for="photo-input">📷 ถ่ายรูป</label><input id="photo-input" type="file" accept="image/*" capture="environment" hidden></div><div class="reading-column"><label class="field-label" for="reading">เลขมิเตอร์</label><div class="reading-edit"><input id="reading" type="number" min="0" step="any" inputmode="decimal" placeholder="0.00" readonly><button type="button" id="edit-reading" aria-label="แก้ไขเลขมิเตอร์">✎</button></div><span class="reading-unit">${page.unit}</span><p id="comparison">ผลเทียบจากรอบล่าสุด XX หน่วย</p></div></div><div class="bottom-fields"><label class="field-label" for="recorder">ชื่อผู้บันทึก</label><input id="recorder" type="text" placeholder="กรอกชื่อผู้บันทึก" autocomplete="name"><div class="meter-actions"><button type="button" id="history-button">ประวัติ</button><button type="button" id="save-button">บันทึก</button></div><p id="save-status" role="status"></p></div></div></div></section><dialog id="camera-dialog"><h2>สแกน QR</h2><p id="camera-status">หันกล้องไปยัง QR code</p><video id="camera-video" autoplay playsinline muted></video><button type="button" id="close-camera">ปิดกล้อง</button></dialog><dialog id="history-dialog"><h2>ประวัติมิเตอร์</h2><div id="history-list"></div><button type="button" id="close-history">ปิด</button></dialog>`;
   const reading = document.querySelector('#reading'), comparison = document.querySelector('#comparison'), status = document.querySelector('#save-status');
   const locationField = document.querySelector('#location');
   const labels = document.querySelectorAll('.labels-row span');
@@ -158,56 +185,74 @@ function render() {
   labelStatus.setAttribute('role', 'status');
   labelStatus.className = 'location-status';
   document.querySelector('.labels-row').after(labelStatus);
-  let labelVersion = 0, labelTimer;
+  let labelVersion = 0, labelTimer, selectedRecord = null, locationsPromise;
+  let prior = [], searchVersion = 0, priorState = 'idle';
+  const normalizeLocation = value => String(value ?? '').trim().normalize('NFC').toLocaleLowerCase();
   function clearLabels() { labels[0].textContent = '—'; labels[1].textContent = '—'; }
+  function getLocations() {
+    if (!locationsPromise) locationsPromise = (async () => {
+      const rows = []; let before = null; const seen = new Set();
+      do {
+        const data = await data1Request('GET', null, before ? { before } : {});
+        if (data.resource !== 'data1' || !Array.isArray(data.records)) throw new Error('Data1 unavailable');
+        rows.push(...data.records); before = data.next;
+        if (before && seen.has(before)) throw new Error('Invalid cursor');
+        if (before) seen.add(before);
+      } while (before);
+      return rows;
+    })().catch(error => { locationsPromise = null; throw error; });
+    return locationsPromise;
+  }
+  function getAutomaticGps() {
+    return new Promise(resolve => {
+      if (!navigator.geolocation) { resolve(null); return; }
+      navigator.geolocation.getCurrentPosition(
+        p => resolve(p.coords.latitude.toFixed(6) + ', ' + p.coords.longitude.toFixed(6)),
+        () => resolve(null),
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+      );
+    });
+  }
+  async function loadPrior() {
+    const record = selectedRecord, version = ++searchVersion;
+    prior = []; priorState = record ? 'loading' : 'idle'; compare();
+    if (!record) return;
+    try {
+      const data = await api(key, 'GET', null, '', '', { data1_id: record.id });
+      if (version !== searchVersion || !locationField.isConnected || selectedRecord !== record) return;
+      prior = data.records || []; priorState = 'ready'; compare();
+    } catch {
+      if (version === searchVersion && locationField.isConnected) { priorState = 'error'; compare(); }
+    }
+  }
   async function loadLabels() {
     const value = locationField.value.trim(), version = ++labelVersion;
-    clearLabels();
+    selectedRecord = null; clearLabels(); ++searchVersion; prior = []; priorState = 'idle'; compare();
     if (!value) { labelStatus.textContent = ''; return; }
-    const match = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*$/.exec(value);
-    if (!match || Math.abs(Number(match[1])) > 90 || Math.abs(Number(match[2])) > 180) { labelStatus.textContent = 'กรุณากรอกพิกัด GPS รูปแบบ ละติจูด, ลองจิจูด'; return; }
-    labelStatus.textContent = 'กำลังค้นหาข้อมูลตำแหน่ง...';
+    labelStatus.textContent = 'กำลังค้นหาตำแหน่ง...';
     try {
-      const data = await api(key, 'GET', null, value, 'data1');
+      const rows = await getLocations();
       if (version !== labelVersion || !locationField.isConnected || locationField.value.trim() !== value) return;
-      if (!Object.hasOwn(data, 'record')) throw new Error('API ยังไม่รองรับการค้นหา Data1');
-      if (!data.record) { labelStatus.textContent = 'ไม่พบข้อมูลตำแหน่งใน Data1'; return; }
-      labels[0].textContent = data.record.colum1 ?? '—';
-      labels[1].textContent = data.record.colum2 ?? '—';
-      labelStatus.textContent = '';
+      const matches = rows.filter(row => normalizeLocation(row.colum2) === normalizeLocation(value));
+      if (matches.length !== 1) {
+        labelStatus.textContent = matches.length ? 'พบตำแหน่งซ้ำใน Data1 กรุณาตรวจสอบฐานข้อมูล' : 'ไม่พบตำแหน่งใน Data1';
+        return;
+      }
+      selectedRecord = matches[0];
+      labels[0].textContent = selectedRecord.colum1 || '—';
+      labels[1].textContent = selectedRecord.colum2 || '—';
+      labelStatus.textContent = ''; loadPrior();
     } catch {
       if (version === labelVersion && locationField.isConnected) labelStatus.textContent = 'ไม่สามารถโหลดข้อมูลตำแหน่งได้ กรุณาลองใหม่';
     }
   }
   clearLabels();
-  locationField.addEventListener('input', () => { ++labelVersion; clearTimeout(labelTimer); clearLabels(); labelStatus.textContent = ''; labelTimer = setTimeout(loadLabels, 500); });
-  locationField.addEventListener('change', () => { clearTimeout(labelTimer); loadLabels(); });
-  document.querySelector('#get-gps').addEventListener('click', () => {
-    if (!navigator.geolocation) { status.textContent = 'อุปกรณ์นี้ไม่รองรับ GPS'; return; }
-    status.textContent = 'กำลังค้นหาพิกัด GPS...';
-    navigator.geolocation.getCurrentPosition(position => {
-      const field = document.querySelector('#location');
-      if (!field) return;
-      field.value = position.coords.latitude.toFixed(6) + ', ' + position.coords.longitude.toFixed(6);
-      field.dispatchEvent(new Event('change'));
-      status.textContent = 'ได้พิกัด GPS แล้ว';
-    }, error => { status.textContent = error.code === 1 ? 'กรุณาอนุญาตการเข้าถึงตำแหน่ง' : 'ไม่สามารถระบุพิกัด GPS ได้ กรุณาลองใหม่'; }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  locationField.addEventListener('input', () => {
+    ++labelVersion; ++searchVersion; selectedRecord = null; clearTimeout(labelTimer); clearLabels();
+    prior = []; priorState = 'idle'; compare(); labelStatus.textContent = '';
+    labelTimer = setTimeout(loadLabels, 500);
   });
-  let prior = [], searchVersion = 0, priorState = 'idle';
-  async function loadPrior() {
-    const field = document.querySelector('#location'); const location = field.value.trim(), version = ++searchVersion; prior = []; priorState = location ? 'loading' : 'idle'; compare(); if (!location) return;
-    try {
-      const data = await api(key, 'GET', null, location);
-      if (version !== searchVersion || !field.isConnected || field.value.trim() !== location) return;
-      prior = data.records; priorState = 'ready'; compare();
-    } catch (error) {
-      if (version === searchVersion && field.isConnected && field.value.trim() === location) { priorState = 'error'; compare(); }
-      throw error;
-    }
-  }
-  document.querySelector('#location').addEventListener('change', () => { if (window.API_BASE_URL) loadPrior().catch(() => {}); });
-  locationField.addEventListener('input', () => { ++searchVersion; prior = []; priorState = 'idle'; compare(); });
-  if (window.API_BASE_URL) loadPrior().catch(() => {});
+  locationField.addEventListener('change', () => { clearTimeout(labelTimer); loadLabels(); });
   function compare() {
     if (reading.value === '') { comparison.textContent = 'ผลเทียบจากรอบล่าสุด XX หน่วย'; return; }
     if (priorState === 'loading') { comparison.textContent = 'กำลังตรวจสอบค่ารอบก่อน...'; return; }
@@ -316,16 +361,20 @@ function render() {
   }
   cropRead.onclick = () => recognizeMeterReading();
   document.querySelector('#save-button').addEventListener('click', async () => {
-    const location = document.querySelector('#location').value.trim(), recorder = document.querySelector('#recorder').value.trim(), button = document.querySelector('#save-button');
-    if (reading.value === '' || !Number.isFinite(Number(reading.value)) || Number(reading.value) < 0 || !recorder || !location) { status.textContent = 'กรุณากรอกตำแหน่ง เลขมิเตอร์ และชื่อผู้บันทึกให้ครบ'; return; }
+    const record = selectedRecord, recorder = document.querySelector('#recorder').value.trim(), button = document.querySelector('#save-button');
+    if (!record) { status.textContent = 'กรุณาเลือกตำแหน่งที่ตรงกับ Data1 ก่อนบันทึก'; return; }
+    if (reading.value === '' || !Number.isFinite(Number(reading.value)) || Number(reading.value) < 0 || !recorder) { status.textContent = 'กรุณากรอกตำแหน่ง เลขมิเตอร์ และชื่อผู้บันทึกให้ครบ'; return; }
     const controls = [...document.querySelectorAll('.meter-workspace input, .meter-workspace button')];
     controls.forEach(control => { control.disabled = true; }); status.textContent = 'กำลังบันทึก...';
     try {
-      const result = await api(key, 'POST', { location, recorder, reading: Number(reading.value), photo: await shrinkPhoto(photo) });
+      const gps = await getAutomaticGps();
+      if (!gps) throw new Error('กรุณาอนุญาต GPS แล้วเปิดหน้ามิเตอร์ใหม่เพื่อบันทึกพิกัดอัตโนมัติ');
+      const result = await api(key, 'POST', { location: gps, data1_id: record.id, recorder, reading: Number(reading.value), photo: await shrinkPhoto(photo) });
       ++photoVersion; ++readingVersion; ++labelVersion; ++searchVersion; clearTimeout(labelTimer);
       photo = ''; cropImage = null; selection = null; photoInput.value = ''; document.querySelector('#photo-preview').removeAttribute('src'); document.querySelector('#photo-preview').hidden = true; document.querySelector('#photo-placeholder').hidden = false;
-      locationField.value = ''; document.querySelector('#recorder').value = ''; reading.value = ''; reading.readOnly = true; prior = []; priorState = 'idle'; clearLabels(); labelStatus.textContent = ''; compare();
+      locationField.value = ''; selectedRecord = null; document.querySelector('#recorder').value = ''; reading.value = ''; reading.readOnly = true; prior = []; priorState = 'idle'; clearLabels(); labelStatus.textContent = ''; compare();
       status.textContent = result.updated ? 'อัปเดตข้อมูลของวันนี้เรียบร้อยแล้ว พร้อมบันทึกรายการใหม่' : 'บันทึกสำเร็จ พร้อมบันทึกรายการใหม่';
+      showSuccess(result.updated ? 'แก้ไขข้อมูลมิเตอร์สำเร็จ' : 'บันทึกข้อมูลมิเตอร์สำเร็จ');
     }
     catch (error) { status.textContent = error.message || 'บันทึกไม่สำเร็จ กรุณาลองใหม่'; } finally { controls.forEach(control => { control.disabled = false; }); }
   });
@@ -350,7 +399,7 @@ function render() {
   function showHistoryList() {
     const request = ++historyRequest; historyDialog.querySelector('.history-navigation').hidden = true;
     const entries = historyRecords.length ? historyRecords.map((item, index) => {
-      return `<article class="meter-shell history-meter-card" data-history-card="${index}"><div class="meter-face meter-workspace"><div class="meter-face-top"><span>D METER</span><span>${page.subtitle}</span></div><div class="history-entry-body"><div class="online-clock"><span>วันที่และเวลาบันทึก</span><strong>${escapeHtml(historyTime(item.recorded_at))}</strong></div><div class="history-display-field"><span>พิกัด GPS</span><strong>${escapeHtml(item.location || '—')}</strong></div><div class="labels-row"><span data-history-colum1>${escapeHtml(item.colum1 || '—')}</span><span data-history-colum2>${escapeHtml(item.colum2 || '—')}</span></div><div class="reading-grid"><div class="photo-column"><div class="photo-preview history-entry-photo"><img alt="รูปมิเตอร์ที่บันทึก" hidden><span>▧<small>กำลังโหลดรูป...</small></span></div></div><div class="reading-column"><span class="field-label">เลขมิเตอร์</span><div class="history-display-field history-reading-value"><strong>${escapeHtml(item.reading)} ${page.unit}</strong></div><p data-history-difference>กำลังโหลดผลเทียบ...</p></div></div><div class="bottom-fields"><div class="history-display-field"><span>ชื่อผู้บันทึก</span><strong>${escapeHtml(item.recorder || '—')}</strong></div></div></div><div class="history-entry-actions"><button type="button" class="delete-button" data-history-delete="${index}">ลบ</button></div></div></article>`;
+      return `<article class="meter-shell history-meter-card" data-history-card="${index}"><div class="meter-face meter-workspace"><div class="meter-face-top"><span>D METER</span><span>${page.subtitle}</span></div><div class="history-entry-body"><div class="online-clock"><span>วันที่และเวลาบันทึก</span><strong>${escapeHtml(historyTime(item.recorded_at))}</strong></div><div class="history-display-field"><span>ตำแหน่ง</span><strong>${escapeHtml(item.colum2 || '—')}</strong></div><div class="labels-row"><span data-history-colum1>${escapeHtml(item.colum1 || '—')}</span><span data-history-colum2>${escapeHtml(item.colum2 || '—')}</span></div><div class="reading-grid"><div class="photo-column"><div class="photo-preview history-entry-photo"><img alt="รูปมิเตอร์ที่บันทึก" hidden><span>▧<small>กำลังโหลดรูป...</small></span></div></div><div class="reading-column"><span class="field-label">เลขมิเตอร์</span><div class="history-display-field history-reading-value"><strong>${escapeHtml(item.reading)} ${page.unit}</strong></div><p data-history-difference>กำลังโหลดผลเทียบ...</p></div></div><div class="bottom-fields"><div class="history-display-field"><span>ชื่อผู้บันทึก</span><strong>${escapeHtml(item.recorder || '—')}</strong></div></div></div><div class="history-entry-actions"><button type="button" class="delete-button" data-history-delete="${index}">ลบ</button></div></div></article>`;
     }).join('') : '<p class="history-empty">ยังไม่มีประวัติการบันทึก</p>';
     historyContent.innerHTML = `<div class="history-records">${entries}</div>`;
     let nextIndex = 0, detailUnsupported = false;
@@ -392,8 +441,8 @@ function render() {
       if (request !== historyRequest || !historyContent.isConnected || !historyDialog.open) return;
       const item = data.record; if (!item || Number(item.id) !== Number(summary.id)) throw new Error('ไม่พบรายละเอียด กรุณาตรวจสอบ Worker');
       const difference = Object.hasOwn(data, 'previous_reading') ? Number((Number(item.reading) - Number(data.previous_reading ?? 0)).toFixed(3)) : '—';
-      historyContent.innerHTML = `<button type="button" class="history-back" data-history-back>← กลับไปรายการ</button><div class="meter-shell"><div class="meter-face meter-workspace"><div class="meter-face-top"><span>D METER</span><span>${page.subtitle}</span></div><div class="online-clock"><span>วันที่และเวลาบันทึก</span><strong>${escapeHtml(historyTime(item.recorded_at))}</strong></div><label class="field-label" for="history-location">พิกัด GPS</label><input id="history-location" type="text" readonly><div class="labels-row"><span>${escapeHtml(item.colum1 || '—')}</span><span>${escapeHtml(item.colum2 || '—')}</span></div><div class="reading-grid"><div class="photo-column"><div class="photo-preview"><img alt="รูปมิเตอร์ที่บันทึก" hidden><span>▧<small>ไม่มีรูปมิเตอร์</small></span></div></div><div class="reading-column"><label class="field-label" for="history-reading">เลขมิเตอร์</label><div class="reading-edit"><input id="history-reading" type="text" readonly></div><span class="reading-unit">${page.unit}</span><p>ผลเทียบจากรอบล่าสุด ${escapeHtml(difference)} หน่วย</p></div></div><div class="bottom-fields"><label class="field-label" for="history-recorder">ชื่อผู้บันทึก</label><input id="history-recorder" type="text" readonly><p class="history-readonly">ข้อมูลประวัติสำหรับดูเท่านั้น</p></div></div></div>`;
-      historyContent.querySelector('#history-location').value = item.location || '—'; historyContent.querySelector('#history-reading').value = item.reading; historyContent.querySelector('#history-recorder').value = item.recorder || '—';
+      historyContent.innerHTML = `<button type="button" class="history-back" data-history-back>← กลับไปรายการ</button><div class="meter-shell"><div class="meter-face meter-workspace"><div class="meter-face-top"><span>D METER</span><span>${page.subtitle}</span></div><div class="online-clock"><span>วันที่และเวลาบันทึก</span><strong>${escapeHtml(historyTime(item.recorded_at))}</strong></div><label class="field-label" for="history-location">ตำแหน่ง</label><input id="history-location" type="text" readonly><div class="labels-row"><span>${escapeHtml(item.colum1 || '—')}</span><span>${escapeHtml(item.colum2 || '—')}</span></div><div class="reading-grid"><div class="photo-column"><div class="photo-preview"><img alt="รูปมิเตอร์ที่บันทึก" hidden><span>▧<small>ไม่มีรูปมิเตอร์</small></span></div></div><div class="reading-column"><label class="field-label" for="history-reading">เลขมิเตอร์</label><div class="reading-edit"><input id="history-reading" type="text" readonly></div><span class="reading-unit">${page.unit}</span><p>ผลเทียบจากรอบล่าสุด ${escapeHtml(difference)} หน่วย</p></div></div><div class="bottom-fields"><label class="field-label" for="history-recorder">ชื่อผู้บันทึก</label><input id="history-recorder" type="text" readonly><p class="history-readonly">ข้อมูลประวัติสำหรับดูเท่านั้น</p></div></div></div>`;
+      historyContent.querySelector('#history-location').value = item.colum2 || '—'; historyContent.querySelector('#history-reading').value = item.reading; historyContent.querySelector('#history-recorder').value = item.recorder || '—';
       if (typeof item.photo === 'string' && /^data:image\/(jpeg|png|webp);base64,/i.test(item.photo)) { const img = historyContent.querySelector('img'); img.src = item.photo; img.hidden = false; historyContent.querySelector('.photo-preview span').hidden = true; }
     } catch (error) { if (request === historyRequest && historyContent.isConnected && historyDialog.open) historyContent.textContent = error.message || 'โหลดรายละเอียดไม่สำเร็จ'; }
     finally { if (request === historyRequest && historyDialog.open) { older.disabled = historyIndex >= historyRecords.length - 1; newer.disabled = historyIndex <= 0; } }
@@ -413,7 +462,7 @@ function render() {
       const index = Number(del.dataset.historyDelete), item = historyRecords[index];
       if (!item || historyBusy || !confirm(`ยืนยันลบรายการเลขมิเตอร์ ${item.reading} วันที่ ${historyTime(item.recorded_at)} หรือไม่?`)) return;
       historyBusy = true; del.disabled = true; del.textContent = 'กำลังลบ...';
-      try { await api(key, 'DELETE', null, '', 'history', { id: item.id }); if (!historyDialog.open || !historyContent.isConnected) return; historyRecords.splice(index, 1); showHistoryList(); }
+      try { await api(key, 'DELETE', null, '', 'history', { id: item.id }); if (!historyDialog.open || !historyContent.isConnected) return; historyRecords.splice(index, 1); showHistoryList(); showSuccess('ลบประวัติมิเตอร์สำเร็จ'); }
       catch (error) { if (historyDialog.open && historyContent.isConnected) { del.disabled = false; del.textContent = 'ลบ'; window.alert(error.message || 'ลบรายการไม่สำเร็จ'); } }
       finally { historyBusy = false; }
       return;
@@ -450,7 +499,7 @@ function render() {
       if (!cameraDialog.open || !cameraDialog.isConnected) { stream.getTracks().forEach(track => track.stop()); return; }
       cameraStream = stream; video.srcObject = stream; await video.play();
       const canvas = document.createElement('canvas'), context = canvas.getContext('2d', { willReadFrequently: true });
-      cameraStatus.textContent = 'หันกล้องไปยัง QR ที่มีพิกัด GPS';
+      cameraStatus.textContent = 'หันกล้องไปยัง QR ที่มีรหัสตำแหน่ง';
       async function scan() {
         if (cameraStream !== stream || !cameraDialog.open || !cameraDialog.isConnected) return;
         let raw = '';
@@ -465,9 +514,9 @@ function render() {
           }
           if (cameraStream !== stream || !cameraDialog.open || !cameraDialog.isConnected) return;
           if (raw) {
-            const point = gpsFromQr(raw);
-            if (point) { locationField.value = point; locationField.dispatchEvent(new Event('change')); cameraDialog.close(); return; }
-            cameraStatus.textContent = 'QR นี้ไม่มีพิกัด GPS ที่ถูกต้อง กรุณาสแกน QR ตำแหน่ง';
+            const value = locationFromQr(raw);
+            if (value) { locationField.value = value; locationField.dispatchEvent(new Event('change')); cameraDialog.close(); return; }
+            cameraStatus.textContent = 'QR นี้ไม่มีรหัสตำแหน่งที่ถูกต้อง';
           }
         } catch { cameraStatus.textContent = 'อ่าน QR ไม่สำเร็จ กรุณาลองจัดกล้องใหม่'; }
         requestAnimationFrame(scan);

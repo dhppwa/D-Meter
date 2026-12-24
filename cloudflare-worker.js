@@ -84,6 +84,12 @@ export default {
         return reply({ record, previous_reading: previous?.reading ?? 0 });
       }
       if (request.method === 'GET') {
+        if (url.searchParams.has('data1_id')) {
+          const id = url.searchParams.get('data1_id');
+          if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return reply({ error: 'Invalid ID' }, 400);
+          const result = await env.DB.prepare(`SELECT id, colum1, colum2, location, reading, recorder, recorded_at, date(recorded_at, '+7 hours') AS local_day, date('now', '+7 hours') AS server_day FROM ${table} WHERE data1_id = ? ORDER BY recorded_at DESC, id DESC LIMIT 100`).bind(Number(id)).all();
+          return reply({ records: result.results });
+        }
         const location = url.searchParams.get('location');
         if (location) {
           const point = coordinates(location);
@@ -109,7 +115,10 @@ export default {
         if (typeof data.location !== 'string' || !data.location.trim() || data.location.length > 200 || typeof data.recorder !== 'string' || !data.recorder.trim() || data.recorder.length > 200 || typeof data.reading !== 'number' || !Number.isFinite(data.reading) || data.reading < 0 || (data.photo && (typeof data.photo !== 'string' || data.photo.length > 1500000 || !/^data:image\/(jpeg|png|webp);base64,/.test(data.photo)))) return reply({ error: 'Invalid data or image too large' }, 400);
         const point = coordinates(data.location.trim());
         let matched = null;
-        if (point) {
+        if (data.data1_id != null) {
+          if (!Number.isSafeInteger(data.data1_id) || data.data1_id < 1 || !point) return reply({ error: 'Invalid location' }, 400);
+          matched = await env.DB.prepare('SELECT id, colum1, colum2, location FROM Data1 WHERE id = ?').bind(data.data1_id).first();
+        } else if (point) {
           const latRange = GPS_RADIUS_METERS / 110000;
           const candidates = await env.DB.prepare("SELECT id, colum1, colum2, location FROM Data1 WHERE instr(location, ',') > 0 AND CAST(trim(substr(location, 1, instr(location, ',') - 1)) AS REAL) BETWEEN ? AND ?").bind(point.latitude - latRange, point.latitude + latRange).all();
           let nearestDistance = Infinity;
