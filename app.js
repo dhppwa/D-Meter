@@ -320,6 +320,14 @@ function render() {
     catch (error) { status.textContent = error.message || 'บันทึกไม่สำเร็จ กรุณาลองใหม่'; } finally { controls.forEach(control => { control.disabled = false; }); }
   });
   const historyDialog = document.querySelector('#history-dialog');
+  document.querySelector('#history-image-dialog')?.remove();
+  const imageDialog = document.createElement('dialog');
+  imageDialog.id = 'history-image-dialog';
+  imageDialog.innerHTML = '<button type="button" aria-label="ปิดรูป">✕ ปิด</button><img alt="รูปมิเตอร์ขนาดใหญ่">';
+  document.body.appendChild(imageDialog);
+  imageDialog.querySelector('button').onclick = () => imageDialog.close();
+  imageDialog.addEventListener('click', event => { if (event.target === imageDialog) imageDialog.close(); });
+  historyDialog.addEventListener('close', () => { if (imageDialog.open) imageDialog.close(); });
   historyDialog.innerHTML = `<div class="meter-page ${page.tone} history-page"><button type="button" class="back-link history-close">← กลับหน้ามิเตอร์</button><div class="meter-heading"><div><div class="overline">${page.subtitle}</div><h1>ประวัติ${page.title}</h1></div></div><div id="history-list" role="status"></div><div class="history-navigation"><button type="button" id="history-older">← ก่อนหน้า</button><span id="history-position"></span><button type="button" id="history-newer">ถัดไป →</button></div></div>`;
   const historyContent = historyDialog.querySelector('#history-list'), older = historyDialog.querySelector('#history-older'), newer = historyDialog.querySelector('#history-newer'), position = historyDialog.querySelector('#history-position');
   let historyRecords = [], historyIndex = 0, historyRequest = 0, historyBusy = false;
@@ -387,6 +395,8 @@ function render() {
     catch (error) { if (request === historyRequest && historyDialog.open) historyContent.textContent = error.message || 'โหลดประวัติไม่สำเร็จ'; }
   });
   historyContent.addEventListener('click', async event => {
+    const photoImage = event.target.closest('.photo-preview img:not([hidden])');
+    if (photoImage && photoImage.src) { imageDialog.querySelector('img').src = photoImage.src; imageDialog.showModal(); return; }
     if (event.target.closest('[data-history-back]')) { showHistoryList(); return; }
     const del = event.target.closest('[data-history-delete]');
     if (del) {
