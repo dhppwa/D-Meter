@@ -630,7 +630,6 @@ function render() {
 localStorage.removeItem('dmeter-api-token');
 sessionStorage.removeItem('dmeter-api-token');
 window.addEventListener('hashchange', render); render();
-if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 
 
 
