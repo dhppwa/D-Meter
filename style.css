@@ -126,3 +126,49 @@ body:not(.home-view) .app>.app-build-version{display:none}
 #history-dialog::backdrop{background:#edf1f3}
 @media(max-width:380px){#history-dialog[open]{padding-left:max(12px,env(safe-area-inset-left,0px));padding-right:max(12px,env(safe-area-inset-right,0px))}}
 #pwa-update-dialog{width:min(88vw,360px);padding:24px;border:0;border-radius:20px;text-align:center}#pwa-update-dialog h2{font-size:20px;margin:0 0 10px}#pwa-update-dialog .crop-actions{margin-top:16px}#pwa-update-dialog .secondary{width:auto;margin:0}
+:root [hidden]{display:none!important}
+.admin-menu{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:18px}
+.admin-menu .settings-menu-link{margin-bottom:0;min-width:0}
+.admin-menu .settings-menu-link span:not(.arrow){overflow-wrap:anywhere}
+.user-actions{display:flex;flex-wrap:wrap;gap:6px}
+.user-confirm-dialog{width:min(88vw,360px);border:0;border-radius:20px;padding:24px;text-align:center}
+.user-confirm-dialog::backdrop{background:rgba(15,23,42,.55)}
+.user-confirm-dialog h2{margin:0 0 10px}
+.settings-panel select{width:100%;min-height:48px;padding:10px 12px;border:1px solid #d7e2ec;border-radius:10px;background:#fff;color:#172238;font:inherit}
+.password-row{display:flex;gap:8px;align-items:stretch}.password-row input{min-width:0;flex:1}.password-row button{flex:none}
+.auth-dialog{box-sizing:border-box;width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 24px);overflow:auto;margin:auto;padding:24px;border:0;border-radius:22px;box-shadow:0 18px 55px rgba(13,28,53,.25);color:#172238}
+.auth-dialog::backdrop{background:rgba(15,28,48,.64)}
+.auth-dialog-login{background:#eaf4ff}.auth-dialog-change{background:#f1eaff}
+.auth-dialog-heading{display:flex;align-items:center;gap:14px;margin-bottom:20px}.auth-dialog-heading h1{font-size:24px;margin:2px 0 0}.auth-dialog-eyebrow{font-size:11px;font-weight:800;letter-spacing:.12em;color:#314967}
+.auth-dialog-icon{display:grid;place-items:center;width:48px;height:48px;border-radius:14px;background:#245d9c;color:white;font-size:24px;font-weight:800}.auth-dialog-change .auth-dialog-icon{background:#7546a9}
+.auth-dialog .settings-panel{padding:18px}.auth-dialog .settings-panel input:not([type=checkbox]){box-sizing:border-box;width:100%;min-height:46px;padding:10px 12px;border:1px solid #c9d6e2;border-radius:10px;background:white;color:#172238;font:inherit}.auth-dialog .settings-actions button{width:100%}.auth-dialog-change .settings-actions button{background:#7546a9}.auth-dialog .password-row input{width:0}.auth-remember{display:flex;align-items:center;gap:8px;margin-top:16px;font-size:14px}.auth-remember input{width:auto}
+.home-account-actions{display:none;position:absolute;top:calc(env(safe-area-inset-top,0px) + 6px);right:max(16px,env(safe-area-inset-right,0px));align-items:center;gap:8px}
+.home-account-actions:not([hidden]){display:flex}
+.home-account-actions .app-build-version{position:static;transform:none}
+.home-account-actions #logout-button{margin:0;padding:7px 10px;border:0;border-radius:9px;background:#ffc48d;color:#683414;font:inherit;font-size:11px;font-weight:700;white-space:nowrap;cursor:pointer}
+
+/* Version and sign out share one row on every application page. */
+.page-account-actions{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.version-label{font-size:10px;font-weight:700;color:#34465a;letter-spacing:.02em}
+.logout-button{margin:0;padding:7px 10px;border:0;border-radius:9px;background:#ffc48d;color:#683414;font:inherit;font-size:11px;font-weight:700;cursor:pointer}
+.meter-page>.page-account-actions,.history-page>.page-account-actions{position:absolute;top:17px;right:0;transform:translateY(-50%)}
+body:not(.home-view) .app>.home-account-actions{display:none}
+.home-account-actions .page-account-actions{position:static}
+
+/* Keep the account controls above the home header's positioned layer. */
+.home-view .app>.home-account-actions{z-index:10}
+.home-view .app>header .header-tag{pointer-events:none}
+.logout-button{position:relative;pointer-events:auto;touch-action:manipulation;min-height:32px}
+
+.history-card-action{display:inline-flex;align-items:center;padding:10px 16px;border-radius:12px;background:#e1f4e6;color:#276646;font-size:14px;font-weight:700}
+.history-only #history-dialog[open]{width:100%;max-width:none}
+
+.home-account-info{width:min(100%,420px);margin:12px auto 0;padding:12px 16px;border:1px solid #dce7e5;border-radius:14px;background:#f0f7f4;color:#263c43;font-size:13px;text-align:left}
+.home-account-info>div{display:flex;justify-content:space-between;gap:12px;padding:3px 0;overflow-wrap:anywhere}
+.home-account-info span{font-weight:600}.home-account-info strong{text-align:right;min-width:0}
+
+.home-account-info>div{justify-content:center;text-align:center}
+.home-account-info strong{text-align:center}
+
+.home-account-info .account-info-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:5px 0}
+.home-account-info .account-info-row strong{overflow-wrap:anywhere;text-align:center}

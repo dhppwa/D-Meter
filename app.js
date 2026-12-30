@@ -1,12 +1,57 @@
 const main = document.querySelector('main');
-const APP_VERSION = '261230-1';
-const versionBadge = () => `<span class="app-build-version" aria-label="เวอร์ชัน ${APP_VERSION}">${APP_VERSION}</span>`;
-document.querySelector('.app').insertAdjacentHTML('afterbegin', versionBadge());
+const APP_VERSION = '261230-19';
+const versionBadge = () => `<div class="page-account-actions"><span class="version-label" aria-label="เวอร์ชัน ${APP_VERSION}">${APP_VERSION}</span><button type="button" class="logout-button">ออกจากระบบ</button></div>`;
+document.querySelector('.app').insertAdjacentHTML('afterbegin', `<div class="home-account-actions">${versionBadge()}</div>`);
 document.addEventListener('touchstart', event => {
   if (event.touches.length > 1) event.preventDefault();
 }, { passive: false });
 for (const gesture of ['gesturestart', 'gesturechange', 'gestureend']) {
   document.addEventListener(gesture, event => event.preventDefault(), { passive: false });
+}
+const accountInfo = document.createElement('div');
+accountInfo.className = 'home-account-info';
+accountInfo.hidden = true;
+document.querySelector('.app>header .brand').after(accountInfo);
+let accountInfoRequest = 0;
+async function loadHomeAccount() {
+  const request = ++accountInfoRequest;
+  accountInfo.hidden = true;
+  accountInfo.replaceChildren();
+  try {
+    const url = new URL(window.API_BASE_URL);
+    url.searchParams.set('type', 'water'); url.searchParams.set('resource', 'session');
+    const response = await fetch(url, { cache: 'no-store' });
+    if (!response.ok) throw new Error(response.status === 401 ? 'กรุณาเข้าสู่ระบบใหม่' : 'เชื่อมต่อ Worker ไม่สำเร็จ');
+    const user = await response.json();
+    if (request !== accountInfoRequest || !document.body.classList.contains('home-view')) return;
+    if (!user.username) throw new Error('กรุณา Deploy Worker รุ่นล่าสุดเพื่อแสดงข้อมูลบัญชี');
+    const roleName = { 0: 'ผู้ใช้งานทั่วไป', 1: 'พนักงาน', 2: 'ผู้ดูแลระบบ' }[parseUserRole(user.type)] || 'ไม่ระบุ';
+    let accountIndex = 0, accountRow;
+    for (const [label, value] of [['Username', user.username], ['สถานะ', roleName], ['ชื่อ', user.firstname], ['สกุล', user.lastname], ['โครงการ', user.colum1], ['บ้านเลขที่', user.colum2]]) {
+      const column = accountIndex % 2;
+      if (column === 0) accountRow = null;
+      const displayValue = String(value ?? '').trim();
+      if (displayValue) {
+        if (!accountRow) {
+          accountRow = document.createElement('div');
+          accountRow.className = 'account-info-row';
+          accountInfo.appendChild(accountRow);
+        }
+        const text = document.createElement('strong');
+        text.textContent = displayValue;
+        text.setAttribute('aria-label', label + ' ' + displayValue);
+        text.style.gridColumn = String(column + 1);
+        accountRow.appendChild(text);
+      }
+      accountIndex++;
+    }
+    accountInfo.hidden = false;
+  } catch (error) {
+    if (request === accountInfoRequest) {
+      accountInfo.textContent = error.message === 'Failed to fetch' ? 'เชื่อมต่อ Worker ไม่สำเร็จ' : error.message;
+      accountInfo.hidden = !document.body.classList.contains('home-view');
+    }
+  }
 }
 async function checkApiStatus() {
   const indicator = document.querySelector('#api-status');
@@ -17,10 +62,11 @@ async function checkApiStatus() {
   try {
     const url = new URL(window.API_BASE_URL);
     url.searchParams.set('type', 'water');
+    url.searchParams.set('resource', 'health');
     const response = await fetch(url, { cache: 'no-store', signal: controller.signal });
     if (!response.ok) throw new Error('API response error');
     const data = await response.json();
-    if (!Array.isArray(data.records)) throw new Error('Invalid API response');
+    if (data.ok !== true) throw new Error('Invalid API response');
     indicator.className = 'header-tag is-online';
     indicator.lastChild.textContent = ' เชื่อมต่อฐานข้อมูลแล้ว';
   } catch {
@@ -55,7 +101,15 @@ function showWarning(message, title = 'แจ้งเตือน') {
   successDialog.querySelector('#success-message').textContent = message;
   if (!successDialog.open) successDialog.showModal();
 }
-main.querySelector('.section-heading').insertAdjacentHTML('beforebegin', '<a class="settings-menu-link" href="#locations"><span class="settings-menu-icon" aria-hidden="true">⌖</span><span>ตั้งค่าตำแหน่ง</span><span class="arrow" aria-hidden="true">↗</span></a>');
+main.querySelector('.section-heading').insertAdjacentHTML('beforebegin', '<div class="admin-menu"><a class="settings-menu-link" href="#locations"><span class="settings-menu-icon" aria-hidden="true">⌖</span><span>ตั้งค่าตำแหน่ง</span><span class="arrow" aria-hidden="true">↗</span></a><a class="settings-menu-link" href="#users"><span class="settings-menu-icon" aria-hidden="true">♙</span><span>จัดการผู้ใช้งาน</span><span class="arrow" aria-hidden="true">↗</span></a></div>');
+document.addEventListener('click', event => {
+  if (!event.target.closest('.logout-button')) return;
+  document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
+  sessionStorage.removeItem(dmeterSessionKey); localStorage.removeItem(dmeterSessionKey);
+  sessionStorage.removeItem(dmeterRoleKey); localStorage.removeItem(dmeterRoleKey);
+  currentRole = null; roleToken = null; ++roleRequest;
+  renderLogin();
+});
 const home = main.innerHTML;
 async function shrinkPhoto(dataUrl) {
  if (!dataUrl) return ''; const img = new Image(); img.src = dataUrl; await img.decode();
@@ -218,14 +272,73 @@ async function onlineTime() {
     tick(); clockTimer = setInterval(tick, 1000);
   } catch { if (output.isConnected) output.textContent = timeReceived ? 'ได้รับเวลาแล้ว แต่แสดงผลไม่ได้' : (location.protocol === 'file:' ? 'กรุณาเปิดผ่านลิงก์ HTTPS เพื่อเชื่อมต่อเวลา' : 'ไม่สามารถรับเวลาจากเซิร์ฟเวอร์ได้ กรุณาลองใหม่'); }
 }
-function render() {
+let currentRole = null, roleToken = null, roleRequest = 0;
+async function render() {
+  const request = ++roleRequest;
   stopCamera(); clearInterval(clockTimer);
-  const key = location.hash.slice(1), page = pages[key];
-  const isHome = !page && key !== 'locations';
+  document.querySelector('.home-account-actions').hidden = false;
+  if (!sessionStorage.getItem(dmeterSessionKey) && !localStorage.getItem(dmeterSessionKey)) { renderLogin(); return; }
+  const token = sessionStorage.getItem(dmeterSessionKey) || localStorage.getItem(dmeterSessionKey);
+  const storage = sessionStorage.getItem(dmeterSessionKey) ? sessionStorage : localStorage;
+  const storedRole = parseUserRole(storage.getItem(dmeterRoleKey));
+  if (roleToken !== token && storedRole !== null) {
+    currentRole = storedRole; roleToken = token;
+  }
+  if (roleToken !== token || currentRole === null) {
+    try {
+      const url = new URL(window.API_BASE_URL);
+      url.searchParams.set('type', 'water'); url.searchParams.set('resource', 'session');
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('ตรวจสอบสิทธิ์ไม่ได้ กรุณาเข้าสู่ระบบใหม่');
+      const session = await response.json();
+      if (request !== roleRequest) return;
+      const role = parseUserRole(session.type);
+      if (role === null) {
+        sessionStorage.removeItem(dmeterSessionKey); localStorage.removeItem(dmeterSessionKey);
+        sessionStorage.removeItem(dmeterRoleKey); localStorage.removeItem(dmeterRoleKey);
+        currentRole = null; roleToken = null;
+        renderLogin();
+        showWarning('กรุณาเข้าสู่ระบบใหม่เพื่อโหลดประเภทผู้ใช้', 'Session เดิม');
+        return;
+      }
+      currentRole = role; roleToken = token; storage.setItem(dmeterRoleKey, String(role));
+    } catch (error) {
+      if (request !== roleRequest) return;
+      currentRole = null; roleToken = null;
+      renderLogin(); showWarning(error.message || 'เชื่อมต่อฐานข้อมูลไม่ได้'); return;
+    }
+  }
+  const requested = location.hash.slice(1);
+  const historyOnly = requested === 'water-history' || requested === 'electric-history';
+  const key = historyOnly ? requested.replace('-history', '') : requested, page = pages[key];
+  document.body.classList.toggle('history-only', historyOnly && currentRole === 0);
+  if ((key === 'users' && currentRole !== 2) || (key === 'locations' && currentRole === 0) || (page && currentRole === 0 && !historyOnly)) {
+    location.hash = 'home'; return;
+  }
+  const isHome = !page && !['locations', 'users'].includes(key);
   document.body.classList.toggle('home-view', isHome);
   document.querySelector('.brand').hidden = !isHome;
   if (key === 'locations') { renderLocations(); return; }
-  if (!page) { main.innerHTML = home; return; }
+  if (key === 'users') { renderUsers(); return; }
+  if (!page) {
+    loadHomeAccount();
+    main.innerHTML = home;
+    if (currentRole !== 2) main.querySelector('.admin-menu a[href="#users"]')?.remove();
+    if (currentRole === 0) {
+      main.querySelector('.admin-menu')?.remove();
+      main.querySelector('.section-heading h2').textContent = 'เลือกประวัติมิเตอร์';
+      for (const [meter, title] of [['water', 'ประวัติการใช้น้ำ'], ['electric', 'ประวัติการใช้ไฟฟ้า']]) {
+        const card = main.querySelector('.card.' + meter);
+        card.href = '#' + meter + '-history';
+        card.querySelector('h3').textContent = title;
+        card.querySelector('.card-copy p').remove();
+        const action = document.createElement('span');
+        action.className = 'history-card-action'; action.textContent = 'ดูประวัติ →';
+        card.querySelector('.card-copy').appendChild(action);
+      }
+    }
+    return;
+  }
   main.innerHTML = `<section class="meter-page ${page.tone}"><a class="back-link" href="#home"><span>←</span> หน้าหลัก</a>${versionBadge()}<div class="meter-heading"><div><div class="overline">${page.subtitle}</div><h1>${page.title}</h1></div></div><div class="meter-shell"><div class="meter-face meter-workspace"><div class="meter-face-top"><span>D METER</span><span>${page.subtitle}</span></div><div class="online-clock"><span>วันที่และเวลาออนไลน์</span><strong id="online-time">กำลังเชื่อมต่อ...</strong></div><label class="field-label" for="location">ตำแหน่ง</label><div class="location-row"><input id="location" type="text" placeholder="กรอกตำแหน่งหรือสแกน QR" autocomplete="off"><button type="button" id="scan-qr" aria-label="เปิดกล้องสแกน QR">▦ <span>สแกน QR</span></button></div><div class="labels-row"><span>1</span><span>2</span></div><div class="reading-grid"><div class="photo-column"><div class="photo-preview"><img id="photo-preview" alt="รูปมิเตอร์ที่ถ่าย" hidden><span id="photo-placeholder">▧<small>รูปมิเตอร์</small></span></div><label class="photo-button" for="photo-input">📷 ถ่ายรูป</label><input id="photo-input" type="file" accept="image/*" capture="environment" hidden></div><div class="reading-column"><label class="field-label" for="reading">เลขมิเตอร์</label><div class="reading-edit"><input id="reading" type="number" min="0" step="any" inputmode="decimal" placeholder="0.00" readonly><button type="button" id="edit-reading" aria-label="แก้ไขเลขมิเตอร์">✎</button></div><span class="reading-unit">${page.unit}</span><p id="comparison">ผลเทียบจากรอบล่าสุด XX หน่วย</p></div></div><div class="bottom-fields"><label class="field-label" for="recorder">ชื่อผู้บันทึก</label><input id="recorder" type="text" placeholder="กรอกชื่อผู้บันทึก" autocomplete="name"><div class="meter-actions"><button type="button" id="history-button">ประวัติ</button><button type="button" id="save-button">บันทึก</button></div><p id="save-status" role="status"></p></div></div></div></section><dialog id="camera-dialog"><h2>สแกน QR</h2><p id="camera-status">หันกล้องไปยัง QR code</p><video id="camera-video" autoplay playsinline muted></video><button type="button" id="close-camera">ปิดกล้อง</button></dialog><dialog id="history-dialog"><h2>ประวัติมิเตอร์</h2><div id="history-list"></div><button type="button" id="close-history">ปิด</button></dialog>`;
   const reading = document.querySelector('#reading'), comparison = document.querySelector('#comparison'), status = document.querySelector('#save-status');
   const locationField = document.querySelector('#location');
@@ -484,7 +597,7 @@ function render() {
     const request = ++historyRequest; historyDialog.querySelector('.history-navigation').hidden = true;
     const entries = historyRecords.length ? historyRecords.map((item, index) => {
       return `<article class="history-list-item" data-history-card="${index}">
-        <div class="history-list-top"><strong>${escapeHtml(item.reading)} ${page.unit}</strong><button type="button" class="delete-button" data-history-delete="${index}">ลบ</button></div>
+        <div class="history-list-top"><strong>${escapeHtml(item.reading)} ${page.unit}</strong>${currentRole === 0 ? '' : `<button type="button" class="delete-button" data-history-delete="${index}">ลบ</button>`}</div>
         <div class="history-list-body">
           <div class="photo-preview history-entry-photo"><img alt="รูปมิเตอร์ที่บันทึก" hidden><span>▧<small>กำลังโหลดรูป...</small></span></div>
           <div class="history-list-details">
@@ -554,7 +667,7 @@ function render() {
     if (photoImage && photoImage.src) { imageDialog.querySelector('img').src = photoImage.src; imageDialog.showModal(); return; }
     if (event.target.closest('[data-history-back]')) { showHistoryList(); return; }
     const del = event.target.closest('[data-history-delete]');
-    if (del) {
+    if (del && currentRole !== 0) {
       const index = Number(del.dataset.historyDelete), item = historyRecords[index];
       if (!item || historyBusy || !confirm(`ยืนยันลบรายการเลขมิเตอร์ ${item.reading} วันที่ ${historyTime(item.recorded_at)} หรือไม่?`)) return;
       historyBusy = true; del.disabled = true; del.textContent = 'กำลังลบ...';
@@ -626,6 +739,13 @@ function render() {
   });
   document.querySelector('#close-camera').onclick = () => cameraDialog.close(); cameraDialog.addEventListener('close', stopCamera);
   onlineTime();
+  if (historyOnly && currentRole === 0) {
+    historyDialog.querySelector('.history-close').textContent = '← หน้าหลัก';
+    historyDialog.addEventListener('close', () => {
+      if (location.hash === '#' + key + '-history') location.hash = 'home';
+    }, { once: true });
+    document.querySelector('#history-button').click();
+  }
 }
 localStorage.removeItem('dmeter-api-token');
 sessionStorage.removeItem('dmeter-api-token');

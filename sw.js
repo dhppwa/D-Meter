@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'dmeter-';
-const CACHE = `${CACHE_PREFIX}v80`;
-const ASSETS = ['./index.html', './style.css?v=80', './config.js', './api.js', './app.js?v=80', './pwa-update.js?v=80', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
+const CACHE = `${CACHE_PREFIX}v105`;
+const ASSETS = ['./index.html', './style.css?v=105', './config.js', './api.js', './auth.js?v=105', './users.js?v=105', './app.js?v=105', './pwa-update.js?v=105', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {

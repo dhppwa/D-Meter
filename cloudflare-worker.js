@@ -12,6 +12,24 @@ function distance(a, b) {
   const h = Math.sin(dlat / 2) ** 2 + Math.cos(a.latitude * rad) * Math.cos(b.latitude * rad) * Math.sin(dlon / 2) ** 2;
   return 12742000 * Math.asin(Math.sqrt(Math.min(1, h)));
 }
+async function hashUserPassword(password) {
+  const enc = new TextEncoder();
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 100000 }, key, 256));
+  const hex = bytes => Array.from(bytes, x => x.toString(16).padStart(2, '0')).join('');
+  return 'pbkdf2-sha256$100000$' + hex(salt) + '$' + hex(bits);
+}
+async function verifyUserPassword(password, stored) {
+  const [scheme, rounds, saltHex, expected] = String(stored || '').split('$');
+  if (scheme !== 'pbkdf2-sha256' || !/^\d+$/.test(rounds) || Number(rounds) < 100000 || Number(rounds) > 1000000 || !/^[0-9a-f]{32}$/.test(saltHex || '') || !/^[0-9a-f]{64}$/.test(expected || '')) return false;
+  const salt = Uint8Array.from(saltHex.match(/../g), x => parseInt(x, 16));
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: Number(rounds) }, key, 256));
+  const actual = Array.from(bits, x => x.toString(16).padStart(2, '0')).join('');
+  let diff = 0; for (let i = 0; i < actual.length; i++) diff |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
+  return diff === 0;
+}
 export default {
   async fetch(request, env) {
     // file:// pages send Origin: null; retain the GitHub origin for all other requests.
@@ -25,6 +43,102 @@ export default {
     if (!Object.hasOwn(tables, type)) return reply({ error: 'Invalid meter type' }, 400);
     const table = tables[type];
     try {
+      if (url.searchParams.get('resource') === 'auth') {
+        if (request.method !== 'POST') return reply({ error: 'Method not allowed' }, 405);
+        const data = await request.json();
+        const username = typeof data.username === 'string' ? data.username.trim() : '';
+        if (!username || username.length > 100 || typeof data.password !== 'string' || data.password.length > 1024) return reply({ error: 'Invalid credentials' }, 401);
+        const user = await env.DB.prepare('SELECT Username, Password, Type FROM "User" WHERE Username = ?').bind(username).first();
+        if (!user || !await verifyUserPassword(data.password, user.Password)) return reply({ error: 'Invalid credentials' }, 401);
+        if (url.searchParams.get('action') === 'change-password') {
+          if (data.password !== '1234' || typeof data.newPassword !== 'string' || data.newPassword.length < 4 || data.newPassword.length > 1024 || data.newPassword === '1234') return reply({ error: 'Invalid new password' }, 400);
+          const replacement = await hashUserPassword(data.newPassword);
+          const updated = await env.DB.prepare('UPDATE "User" SET Password = ? WHERE Username = ? AND Password = ?').bind(replacement, username, user.Password).run();
+          return updated.meta.changes ? reply({ ok: true }) : reply({ error: 'Password changed' }, 409);
+        }
+        if (url.searchParams.get('action') !== 'login') return reply({ error: 'Invalid action' }, 400);
+        if (data.password === '1234') return reply({ mustChangePassword: true });
+        const bytes = crypto.getRandomValues(new Uint8Array(32));
+        const token = Array.from(bytes, x => x.toString(16).padStart(2, '0')).join('');
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+        const tokenHash = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join('');
+        await env.DB.prepare("INSERT INTO user_sessions (token_hash, username, password_hash, expires_at) VALUES (?, ?, ?, datetime('now', '+30 days'))").bind(tokenHash, username, user.Password).run();
+        return reply({ token, username, type: user.Type });
+      }
+      if (url.searchParams.get('resource') === 'health' && request.method === 'GET') {
+        await env.DB.prepare('SELECT 1').first();
+        return reply({ ok: true });
+      }
+      // Resolve the current role and assignment from D1 for every request.
+      const resource = url.searchParams.get('resource');
+      {
+        const bearer = /^Bearer ([0-9a-f]{64})$/.exec(request.headers.get('Authorization') || '');
+        if (!bearer) return reply({ error: 'Unauthorized' }, 401);
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(bearer[1]));
+        const hash = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join('');
+        const session = await env.DB.prepare("SELECT u.Username, u.Type, u.Firstname, u.Name, u.Lastname, u.colum1, u.colum2 FROM user_sessions s JOIN \"User\" u ON u.Username = s.username WHERE s.token_hash = ? AND s.password_hash = u.Password AND s.expires_at > datetime('now')").bind(hash).first();
+        if (!session || ![0, 1, 2].includes(Number(session.Type))) return reply({ error: 'Unauthorized' }, 401);
+        const role = Number(session.Type);
+        if (resource === 'session') return request.method === 'GET' ? reply({ username: session.Username, type: role, firstname: session.Firstname, name: session.Name, lastname: session.Lastname, colum1: session.colum1, colum2: session.colum2 }) : reply({ error: 'Method not allowed' }, 405);
+        if (resource === 'users' && role !== 2) return reply({ error: 'Forbidden' }, 403);
+        if (request.method !== 'GET' && role === 0) return reply({ error: 'Forbidden' }, 403);
+        if (role === 0) {
+          const project = String(session.colum1 ?? '').trim();
+          const house = String(session.colum2 ?? '').trim();
+          if (!project || !house || request.method !== 'GET' || (resource && resource !== 'history')) return reply({ error: 'Forbidden' }, 403);
+          const scope = "trim(coalesce(colum1, '')) = ? AND trim(coalesce(colum2, '')) = ?";
+          const id = url.searchParams.get('id');
+          if (id !== null) {
+            if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return reply({ error: 'Invalid ID' }, 400);
+            const record = await env.DB.prepare(`SELECT id, meter_type, colum1, colum2, location, reading, recorder, recorded_at, photo, data1_id FROM ${table} WHERE id = ? AND ${scope}`).bind(Number(id), project, house).first();
+            if (!record) return reply({ error: 'Not found' }, 404);
+            const previous = await env.DB.prepare(`SELECT reading FROM ${table} WHERE id < ? AND ${scope} ORDER BY id DESC LIMIT 1`).bind(Number(id), project, house).first();
+            return reply({ record, previous_reading: previous?.reading ?? 0 });
+          }
+          const result = await env.DB.prepare(`SELECT id, colum1, colum2, location, reading, recorder, recorded_at FROM ${table} WHERE ${scope} ORDER BY recorded_at DESC, id DESC LIMIT 100`).bind(project, house).all();
+          return reply({ records: result.results });
+        }
+      }
+      if (url.searchParams.get('resource') === 'users') {
+        if (request.method === 'POST' && url.searchParams.get('action') === 'reset-password') {
+          const data = await request.json();
+          const username = typeof data.username === 'string' ? data.username.trim() : '';
+          if (!username || username.length > 100) return reply({ error: 'Invalid username' }, 400);
+          const hash = await hashUserPassword('1234');
+          const result = await env.DB.prepare('UPDATE "User" SET Password = ? WHERE Username = ?').bind(hash, username).run();
+          return result.meta.changes ? reply({ ok: true }) : reply({ error: 'Not found' }, 404);
+        }
+        if (request.method === 'GET') {
+          const result = await env.DB.prepare('SELECT Username, Type, Firstname, Name, Lastname, colum1, colum2 FROM "User" ORDER BY Username LIMIT 1000').all();
+          return reply({ resource: 'users', records: result.results });
+        }
+        if (!['POST', 'PUT', 'DELETE'].includes(request.method)) return reply({ error: 'Method not allowed' }, 405);
+        const data = await request.json();
+        const username = typeof data.username === 'string' ? data.username.trim() : '';
+        if (!username || username.length > 100) return reply({ error: 'Invalid username' }, 400);
+        if (request.method === 'DELETE') {
+          const result = await env.DB.prepare('DELETE FROM "User" WHERE Username = ?').bind(username).run();
+          return result.meta.changes ? reply({ ok: true }) : reply({ error: 'Not found' }, 404);
+        }
+        const fields = ['firstname', 'name', 'lastname', 'colum1', 'colum2'];
+        if (![0, 1, 2].includes(data.type) || fields.some(key => typeof data[key] !== 'string' || data[key].length > 200)) return reply({ error: 'Invalid data' }, 400);
+        if (data.type === 0 && (!data.colum1.trim() || !data.colum2.trim())) return reply({ error: 'Project and house number are required' }, 400);
+        if (typeof data.password !== 'string' || data.password.length > 1024) return reply({ error: 'Invalid password' }, 400);
+        if (request.method === 'POST') data.password = '1234';
+        let hash = null;
+        if (data.password) hash = await hashUserPassword(data.password);
+        const values = [data.type, ...fields.map(key => data[key].trim())];
+        if (request.method === 'POST') {
+          const existing = await env.DB.prepare('SELECT Username FROM "User" WHERE Username = ?').bind(username).first();
+          if (existing) return reply({ error: 'Username exists' }, 409);
+          await env.DB.prepare('INSERT INTO "User" (Username, Password, Type, Firstname, Name, Lastname, colum1, colum2) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(username, hash, ...values).run();
+          return reply({ ok: true }, 201);
+        }
+        const result = hash
+          ? await env.DB.prepare('UPDATE "User" SET Password = ?, Type = ?, Firstname = ?, Name = ?, Lastname = ?, colum1 = ?, colum2 = ? WHERE Username = ?').bind(hash, ...values, username).run()
+          : await env.DB.prepare('UPDATE "User" SET Type = ?, Firstname = ?, Name = ?, Lastname = ?, colum1 = ?, colum2 = ? WHERE Username = ?').bind(...values, username).run();
+        return result.meta.changes ? reply({ ok: true }) : reply({ error: 'Not found' }, 404);
+      }
       if (url.searchParams.get('resource') === 'data1' && request.method === 'GET' && !url.searchParams.has('location')) {
         const before = url.searchParams.get('before');
         if (before && !/^[1-9]\d*$/.test(before)) return reply({ error: 'Invalid cursor' }, 400);
